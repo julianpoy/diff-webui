@@ -1,0 +1,172 @@
+import { z } from 'zod';
+
+export const layerSchema = z.enum([
+  'commits',
+  'staged',
+  'unstaged',
+  'untracked',
+]);
+export type Layer = z.infer<typeof layerSchema>;
+
+export const commitRangeSchema = z.object({
+  from: z.string(),
+  to: z.string().nullable(),
+});
+export type CommitRange = z.infer<typeof commitRangeSchema>;
+
+export const segmentSchema = z.tuple([z.string(), z.number(), z.number()]);
+export type Segment = z.infer<typeof segmentSchema>;
+
+export const paletteEntrySchema = z.tuple([z.string(), z.string(), z.number()]);
+export type PaletteEntry = z.infer<typeof paletteEntrySchema>;
+
+export const lineKindSchema = z.enum(['add', 'del', 'ctx']);
+export type LineKind = z.infer<typeof lineKindSchema>;
+
+export const diffLineSchema = z.object({
+  kind: lineKindSchema,
+  oldNo: z.number().nullable(),
+  newNo: z.number().nullable(),
+  segs: z.array(segmentSchema),
+  noEol: z.boolean(),
+});
+export type DiffLine = z.infer<typeof diffLineSchema>;
+
+export const hunkSchema = z.object({
+  header: z.string(),
+  section: z.string(),
+  oldStart: z.number(),
+  oldLines: z.number(),
+  newStart: z.number(),
+  newLines: z.number(),
+  lines: z.array(diffLineSchema),
+});
+export type Hunk = z.infer<typeof hunkSchema>;
+
+export const fileStatusSchema = z.enum([
+  'added',
+  'deleted',
+  'modified',
+  'renamed',
+  'copied',
+  'untracked',
+]);
+export type FileStatus = z.infer<typeof fileStatusSchema>;
+
+export const deferredSchema = z.enum(['large', 'generated']);
+
+export const diffFileSchema = z.object({
+  path: z.string(),
+  oldPath: z.string().nullable(),
+  status: fileStatusSchema,
+  additions: z.number(),
+  deletions: z.number(),
+  binary: z.boolean(),
+  image: z.boolean(),
+  submodule: z.boolean(),
+  oldMode: z.string().nullable(),
+  newMode: z.string().nullable(),
+  similarity: z.number().nullable(),
+  hash: z.string(),
+  lang: z.string().nullable(),
+  deferred: deferredSchema.nullable(),
+  tooLarge: z.boolean(),
+  hunks: z.array(hunkSchema),
+  newTotalLines: z.number().nullable(),
+  canStage: z.boolean(),
+  canUnstage: z.boolean(),
+});
+export type DiffFile = z.infer<typeof diffFileSchema>;
+
+export const commitSchema = z.object({
+  sha: z.string(),
+  subject: z.string(),
+  author: z.string(),
+  date: z.string(),
+});
+export type Commit = z.infer<typeof commitSchema>;
+
+export const baseInfoSchema = z.object({
+  name: z.string(),
+  mergeBase: z.string().nullable(),
+  ahead: z.number(),
+  behind: z.number(),
+  commits: z.array(commitSchema),
+  truncated: z.boolean(),
+});
+export type BaseInfo = z.infer<typeof baseInfoSchema>;
+
+export const diffResponseSchema = z.object({
+  fingerprint: z.string(),
+  layers: z.array(layerSchema),
+  base: baseInfoSchema.nullable(),
+  headSha: z.string().nullable(),
+  files: z.array(diffFileSchema),
+  palette: z.array(paletteEntrySchema),
+  hunkStaging: z.enum(['stage', 'unstage']).nullable(),
+});
+export type DiffResponse = z.infer<typeof diffResponseSchema>;
+
+export const fileDiffResponseSchema = z.object({
+  file: diffFileSchema.nullable(),
+  palette: z.array(paletteEntrySchema),
+});
+export type FileDiffResponse = z.infer<typeof fileDiffResponseSchema>;
+
+export const fingerprintResponseSchema = z.object({
+  fingerprint: z.string(),
+});
+
+export const linesResponseSchema = z.object({
+  start: z.number(),
+  lines: z.array(z.array(segmentSchema)),
+  total: z.number(),
+  palette: z.array(paletteEntrySchema),
+});
+export type LinesResponse = z.infer<typeof linesResponseSchema>;
+
+export const worktreeSchema = z.object({
+  path: z.string(),
+  name: z.string(),
+  branch: z.string().nullable(),
+  head: z.string().nullable(),
+  locked: z.boolean(),
+  missing: z.boolean(),
+  isMain: z.boolean(),
+  changes: z.number().nullable(),
+});
+export type Worktree = z.infer<typeof worktreeSchema>;
+
+export const metaResponseSchema = z.object({
+  repoName: z.string(),
+  defaultWorktree: z.string(),
+  worktrees: z.array(worktreeSchema),
+  allowStaging: z.boolean(),
+});
+export type MetaResponse = z.infer<typeof metaResponseSchema>;
+
+export const branchesResponseSchema = z.object({
+  branches: z.array(z.string()),
+  defaultBase: z.string().nullable(),
+});
+export type BranchesResponse = z.infer<typeof branchesResponseSchema>;
+
+export const stageRequestSchema = z.object({
+  worktree: z.string(),
+  action: z.enum(['stage', 'unstage']),
+  paths: z.array(z.string()).min(1),
+});
+export type StageRequest = z.infer<typeof stageRequestSchema>;
+
+export const hunkStageRequestSchema = z.object({
+  worktree: z.string(),
+  action: z.enum(['stage', 'unstage']),
+  path: z.string(),
+  fileHash: z.string(),
+  hunkIndex: z.number().int().min(0),
+});
+export type HunkStageRequest = z.infer<typeof hunkStageRequestSchema>;
+
+export const okResponseSchema = z.object({ ok: z.literal(true) });
+
+export const errorResponseSchema = z.object({ error: z.string() });

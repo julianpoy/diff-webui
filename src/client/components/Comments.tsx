@@ -1,0 +1,192 @@
+import { Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import type { DiffFile } from '../../shared/schema.ts';
+import { useDiffActions, type ComposerState } from '../diffContext.ts';
+import {
+  deleteComment,
+  type ReviewComment,
+  type SnippetLine,
+} from '../state/review.ts';
+
+function rangeLabel(
+  side: ReviewComment['side'],
+  start: number,
+  end: number,
+): string {
+  if (side === 'file') return 'Comment on this file';
+  const range = start === end ? `line ${start}` : `lines ${start} to ${end}`;
+  return side === 'old' ? `Comment on removed ${range}` : `Comment on ${range}`;
+}
+
+const drafts = new Map<string, string>();
+
+function draftKey(scope: string, composer: ComposerState): string {
+  return `${scope}|${composer.path}|${composer.side}|${composer.editingId ?? 'new'}`;
+}
+
+export function Composer({
+  composer,
+  snippet,
+}: {
+  composer: ComposerState;
+  snippet: SnippetLine[];
+}) {
+  const actions = useDiffActions();
+  const key = draftKey(actions.reviewScope, composer);
+  const [body, setBody] = useState(
+    () => drafts.get(key) ?? composer.initialBody,
+  );
+  const areaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const area = areaRef.current;
+    if (!area) return;
+    area.focus({ preventScroll: true });
+    area.setSelectionRange(area.value.length, area.value.length);
+    const rect = area.getBoundingClientRect();
+    if (rect.bottom > window.innerHeight - 40 || rect.top < 80) {
+      area.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+  }, []);
+
+  useLayoutResize(areaRef, body);
+
+  const save = () => {
+    if (!body.trim()) return;
+    drafts.delete(key);
+    actions.saveComposer(body, snippet);
+  };
+
+  const cancel = () => {
+    drafts.delete(key);
+    actions.setComposer(null);
+  };
+
+  return (
+    <div className="composer">
+      <div className="composer-label">
+        {rangeLabel(composer.side, composer.start, composer.end)}
+        {composer.side !== 'file' && !composer.editingId ? (
+          <span className="composer-hint">
+            Tap another line number to select a range.
+          </span>
+        ) : null}
+      </div>
+      <textarea
+        ref={areaRef}
+        value={body}
+        placeholder="Leave a comment for Claude"
+        rows={3}
+        onChange={(event) => {
+          setBody(event.target.value);
+          drafts.set(key, event.target.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+            event.preventDefault();
+            save();
+          }
+          if (event.key === 'Escape') cancel();
+        }}
+      />
+      <div className="composer-actions">
+        <button type="button" className="button" onClick={cancel}>
+          Cancel
+        </button>
+        <button
+          type="button"
+          className="button primary"
+          disabled={!body.trim()}
+          onClick={save}
+        >
+          {composer.editingId ? 'Update' : 'Comment'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function useLayoutResize(
+  ref: RefObject<HTMLTextAreaElement | null>,
+  value: string,
+) {
+  useEffect(() => {
+    const area = ref.current;
+    if (!area) return;
+    area.style.height = 'auto';
+    area.style.height = `${Math.min(area.scrollHeight + 2, 320)}px`;
+  }, [ref, value]);
+}
+
+export function CommentCard({
+  comment,
+  file,
+}: {
+  comment: ReviewComment;
+  file: DiffFile;
+}) {
+  const actions = useDiffActions();
+  return (
+    <article className="comment-card">
+      <p className="comment-body">{comment.body}</p>
+      <div className="comment-actions">
+        <button
+          type="button"
+          className="text-button"
+          onClick={() =>
+            actions.setComposer({
+              path: file.path,
+              side: comment.side,
+              start: comment.start,
+              end: comment.end,
+              editingId: comment.id,
+              initialBody: comment.body,
+            })
+          }
+        >
+          <Pencil size={14} /> Edit
+        </button>
+        <button
+          type="button"
+          className="text-button danger"
+          onClick={() => deleteComment(actions.reviewScope, comment.id)}
+        >
+          <Trash2 size={14} /> Delete
+        </button>
+      </div>
+    </article>
+  );
+}
+
+interface ThreadProps {
+  file: DiffFile;
+  comments: ReviewComment[];
+  composer: ComposerState | null;
+  snippet: SnippetLine[];
+}
+
+export function CommentThread({
+  file,
+  comments,
+  composer,
+  snippet,
+}: ThreadProps) {
+  return (
+    <div className="comment-thread">
+      {comments.map((comment) =>
+        composer?.editingId === comment.id ? (
+          <Composer
+            key={comment.id}
+            composer={composer}
+            snippet={comment.snippet}
+          />
+        ) : (
+          <CommentCard key={comment.id} comment={comment} file={file} />
+        ),
+      )}
+      {composer && !composer.editingId ? (
+        <Composer key="new" composer={composer} snippet={snippet} />
+      ) : null}
+    </div>
+  );
+}

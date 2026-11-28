@@ -1,0 +1,437 @@
+import {
+  Check,
+  Copy,
+  Monitor,
+  Moon,
+  Search,
+  Share2,
+  Sun,
+  Trash2,
+} from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
+import { copyText } from '../clipboard.ts';
+import {
+  clearReview,
+  setSummary,
+  type Review,
+  type ReviewComment,
+} from '../state/review.ts';
+import { updateSettings, useSettings } from '../state/settings.ts';
+import { Sheet } from './Sheet.tsx';
+import { toast } from './Toasts.tsx';
+
+export function SettingsSheet({
+  open,
+  onClose,
+}: {
+  open: boolean;
+  onClose: () => void;
+}) {
+  const settings = useSettings();
+  return (
+    <Sheet open={open} title="Settings" onClose={onClose}>
+      <div className="settings">
+        <div className="setting">
+          <span className="setting-label">Theme</span>
+          <div className="segmented" role="group" aria-label="Theme">
+            {(
+              [
+                ['system', 'System', <Monitor key="m" size={14} />],
+                ['light', 'Light', <Sun key="s" size={14} />],
+                ['dark', 'Dark', <Moon key="d" size={14} />],
+              ] satisfies Array<[typeof settings.theme, string, ReactNode]>
+            ).map(([value, label, icon]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={settings.theme === value}
+                onClick={() => updateSettings({ theme: value })}
+              >
+                {icon}
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="setting setting-wide-only">
+          <span className="setting-label">
+            Diff layout
+            <span className="setting-hint">
+              Split view needs a wide screen.
+            </span>
+          </span>
+          <div className="segmented" role="group" aria-label="Diff layout">
+            {(
+              [
+                ['unified', 'Unified'],
+                ['split', 'Split'],
+              ] satisfies Array<[typeof settings.layout, string]>
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={settings.layout === value}
+                onClick={() => updateSettings({ layout: value })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="setting switch-row">
+          <span className="setting-label">
+            Wrap long lines
+            <span className="setting-hint">
+              When off, each file scrolls sideways.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={settings.wrap}
+            onChange={(event) => updateSettings({ wrap: event.target.checked })}
+          />
+        </label>
+        <div className="setting">
+          <span className="setting-label">Code size</span>
+          <div className="stepper">
+            <button
+              type="button"
+              aria-label="Smaller code"
+              disabled={settings.fontSize <= 10}
+              onClick={() =>
+                updateSettings({ fontSize: settings.fontSize - 1 })
+              }
+            >
+              A−
+            </button>
+            <span className="stepper-value">{settings.fontSize}px</span>
+            <button
+              type="button"
+              aria-label="Larger code"
+              disabled={settings.fontSize >= 18}
+              onClick={() =>
+                updateSettings({ fontSize: settings.fontSize + 1 })
+              }
+            >
+              A+
+            </button>
+          </div>
+        </div>
+        <div className="setting">
+          <span className="setting-label">
+            Line numbers
+            <span className="setting-hint">
+              Auto shows both columns on wider screens.
+            </span>
+          </span>
+          <div className="segmented" role="group" aria-label="Line numbers">
+            {(
+              [
+                ['auto', 'Auto'],
+                ['single', 'One'],
+                ['both', 'Both'],
+              ] satisfies Array<[typeof settings.lineNumbers, string]>
+            ).map(([value, label]) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={settings.lineNumbers === value}
+                onClick={() => updateSettings({ lineNumbers: value })}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <label className="setting switch-row">
+          <span className="setting-label">
+            Refresh automatically
+            <span className="setting-hint">
+              Reload the diff as soon as files change, instead of showing a
+              banner.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={settings.autoRefresh}
+            onChange={(event) =>
+              updateSettings({ autoRefresh: event.target.checked })
+            }
+          />
+        </label>
+        <div className="setting shortcuts">
+          <span className="setting-label">Keyboard shortcuts</span>
+          <dl>
+            <dt>
+              <kbd>j</kbd> <kbd>k</kbd>
+            </dt>
+            <dd>Next or previous file</dd>
+            <dt>
+              <kbd>v</kbd>
+            </dt>
+            <dd>Toggle viewed on the current file</dd>
+            <dt>
+              <kbd>n</kbd>
+            </dt>
+            <dd>Next unviewed file</dd>
+            <dt>
+              <kbd>r</kbd>
+            </dt>
+            <dd>Refresh</dd>
+            <dt>
+              <kbd>f</kbd>
+            </dt>
+            <dd>Open the file list</dd>
+          </dl>
+        </div>
+      </div>
+    </Sheet>
+  );
+}
+
+interface ReviewSheetProps {
+  open: boolean;
+  onClose: () => void;
+  review: Review;
+  scope: string;
+  markdown: string;
+  presentPaths: Set<string>;
+  onJump: (comment: ReviewComment) => void;
+}
+
+export function ReviewSheet({
+  open,
+  onClose,
+  review,
+  scope,
+  markdown,
+  presentPaths,
+  onJump,
+}: ReviewSheetProps) {
+  const [preview, setPreview] = useState(false);
+  const grouped = useMemo(() => {
+    const map = new Map<string, ReviewComment[]>();
+    for (const comment of review.comments) {
+      const list = map.get(comment.path) ?? [];
+      list.push(comment);
+      map.set(comment.path, list);
+    }
+    return [...map.entries()];
+  }, [review.comments]);
+  const canShare = typeof navigator.share === 'function';
+  const empty = review.comments.length === 0 && !review.summary.trim();
+
+  const copy = async () => {
+    const ok = await copyText(markdown);
+    toast(
+      ok
+        ? 'Review copied. Paste it into Claude.'
+        : 'Could not copy. Use the preview to copy by hand.',
+      ok ? 'success' : 'error',
+    );
+    if (!ok) setPreview(true);
+  };
+
+  const share = async () => {
+    try {
+      await navigator.share({ text: markdown });
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
+      toast('Could not share', 'error');
+    }
+  };
+
+  return (
+    <Sheet
+      open={open}
+      title="Review"
+      onClose={onClose}
+      className="review-sheet"
+      footer={
+        <div className="review-actions">
+          <button
+            type="button"
+            className="button danger-outline"
+            disabled={empty}
+            onClick={() => {
+              if (
+                window.confirm(
+                  'Delete all comments and the summary for this worktree?',
+                )
+              ) {
+                clearReview(scope);
+                toast('Review cleared');
+              }
+            }}
+          >
+            <Trash2 size={16} /> Clear
+          </button>
+          <span className="spacer" />
+          {canShare ? (
+            <button
+              type="button"
+              className="button"
+              disabled={empty}
+              onClick={() => void share()}
+            >
+              <Share2 size={16} /> Share
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="button primary"
+            disabled={empty}
+            onClick={() => void copy()}
+          >
+            <Copy size={16} /> Copy for Claude
+          </button>
+        </div>
+      }
+    >
+      <label className="review-summary">
+        <span>Summary</span>
+        <textarea
+          value={review.summary}
+          rows={3}
+          placeholder="Overall feedback, for example: looks good, but fix the comments below"
+          onChange={(event) => setSummary(scope, event.target.value)}
+        />
+      </label>
+      <div className="review-toggle">
+        <div
+          className="segmented small"
+          role="group"
+          aria-label="Review display"
+        >
+          <button
+            type="button"
+            aria-pressed={!preview}
+            onClick={() => setPreview(false)}
+          >
+            Comments
+          </button>
+          <button
+            type="button"
+            aria-pressed={preview}
+            onClick={() => setPreview(true)}
+          >
+            Markdown
+          </button>
+        </div>
+      </div>
+      {preview ? (
+        <pre className="review-preview">{markdown}</pre>
+      ) : grouped.length === 0 ? (
+        <p className="muted review-empty">
+          No comments yet. Tap a line number in the diff to comment on it.
+        </p>
+      ) : (
+        <div className="review-groups">
+          {grouped.map(([path, comments]) => (
+            <section key={path} className="review-group">
+              <h3 title={path}>
+                <span>{path}</span>
+                {presentPaths.has(path) ? null : (
+                  <span className="badge">not in this diff</span>
+                )}
+              </h3>
+              <ul>
+                {comments.map((comment) => (
+                  <li key={comment.id}>
+                    <button
+                      type="button"
+                      className="review-item"
+                      onClick={() => onJump(comment)}
+                    >
+                      <span className="review-line">
+                        {comment.side === 'file'
+                          ? 'File'
+                          : comment.start === comment.end
+                            ? `L${comment.start}`
+                            : `L${comment.start}-${comment.end}`}
+                        {comment.side === 'old' ? ' (old)' : ''}
+                      </span>
+                      <span className="review-body">{comment.body}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))}
+        </div>
+      )}
+    </Sheet>
+  );
+}
+
+interface BaseSheetProps {
+  open: boolean;
+  onClose: () => void;
+  branches: string[] | null;
+  current: string | null;
+  defaultBase: string | null;
+  onSelect: (branch: string | null) => void;
+}
+
+export function BaseSheet({
+  open,
+  onClose,
+  branches,
+  current,
+  defaultBase,
+  onSelect,
+}: BaseSheetProps) {
+  const [query, setQuery] = useState('');
+  const list = useMemo(() => {
+    const all = branches ?? [];
+    const needle = query.trim().toLowerCase();
+    return needle
+      ? all.filter((branch) => branch.toLowerCase().includes(needle))
+      : all;
+  }, [branches, query]);
+  return (
+    <Sheet open={open} title="Base branch" onClose={onClose}>
+      <div className="filter-box">
+        <Search size={14} />
+        <input
+          type="search"
+          value={query}
+          placeholder="Find a branch"
+          aria-label="Find a branch"
+          onChange={(event) => setQuery(event.target.value)}
+        />
+      </div>
+      {branches === null ? (
+        <p className="muted">Loading branches…</p>
+      ) : (
+        <ul className="branch-list">
+          {list.map((branch) => (
+            <li key={branch}>
+              <button
+                type="button"
+                className={`branch-option${branch === current ? ' active' : ''}`}
+                onClick={() => {
+                  onSelect(branch === defaultBase ? null : branch);
+                  onClose();
+                }}
+              >
+                <span className="branch-check">
+                  {branch === current ? <Check size={16} /> : null}
+                </span>
+                <span className="branch-name">{branch}</span>
+                {branch === defaultBase ? (
+                  <span className="badge">default</span>
+                ) : null}
+              </button>
+            </li>
+          ))}
+          {list.length === 0 ? (
+            <li className="muted">No branches match.</li>
+          ) : null}
+        </ul>
+      )}
+    </Sheet>
+  );
+}

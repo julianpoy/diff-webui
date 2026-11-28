@@ -1,0 +1,691 @@
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  ChevronsUpDown,
+  Minus,
+  Plus,
+} from 'lucide-react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useMemo,
+  useState,
+  type MouseEvent,
+} from 'react';
+import type { DiffFile, Hunk, LineKind, Segment } from '../../shared/schema.ts';
+import { api } from '../api.ts';
+import { computeGaps, type Gap } from '../gaps.ts';
+import { useDiffActions } from '../diffContext.ts';
+import {
+  commentAnchor,
+  type CommentSide,
+  type ReviewComment,
+  type SnippetLine,
+} from '../state/review.ts';
+import { CommentThread } from './Comments.tsx';
+import { toast } from './Toasts.tsx';
+
+const expandStep = 20;
+
+interface LineRow {
+  type: 'line';
+  key: string;
+  kind: LineKind;
+  oldNo: number | null;
+  newNo: number | null;
+  segs: Segment[];
+  noEol: boolean;
+  expanded: boolean;
+}
+
+interface HunkRow {
+  type: 'hunk';
+  key: string;
+  hunkIndex: number | null;
+  gapIndex: number;
+  header: string;
+  section: string;
+  remaining: number | null;
+  first: boolean;
+  last: boolean;
+}
+
+type Row = LineRow | HunkRow;
+
+interface Expansion {
+  top: number;
+  bottom: number;
+}
+
+function rowSide(row: LineRow): { side: CommentSide; line: number } | null {
+  if (row.kind === 'del')
+    return row.oldNo === null ? null : { side: 'old', line: row.oldNo };
+  return row.newNo === null ? null : { side: 'new', line: row.newNo };
+}
+
+function rowText(row: LineRow): string {
+  return row.segs.map((segment) => segment[0]).join('');
+}
+
+const marker: Record<LineKind, '+' | '-' | ' '> = {
+  add: '+',
+  del: '-',
+  ctx: ' ',
+};
+
+const Code = memo(function Code({ segs }: { segs: Segment[] }) {
+  return (
+    <>
+      {segs.map((segment, index) => {
+        const [text, style, mark] = segment;
+        if (style === 0 && mark === 0)
+          return <Fragment key={index}>{text}</Fragment>;
+        const className = `${style ? `t${style}` : ''}${mark ? ' wd' : ''}`;
+        return (
+          <span key={index} className={className}>
+            {text}
+          </span>
+        );
+      })}
+    </>
+  );
+});
+
+interface LineViewProps {
+  row: LineRow;
+  showBoth: boolean;
+  selected: boolean;
+  commented: boolean;
+  numberSide: 'old' | 'new' | 'auto';
+}
+
+const LineView = memo(function LineView({
+  row,
+  showBoth,
+  selected,
+  commented,
+  numberSide,
+}: LineViewProps) {
+  const anchor = rowSide(row);
+  const kindClass =
+    row.kind === 'add' ? 'ln-add' : row.kind === 'del' ? 'ln-del' : 'ln-ctx';
+  return (
+    <div
+      className={`ln ${kindClass}${row.expanded ? ' ln-expanded' : ''}${selected ? ' ln-selected' : ''}`}
+      data-side={anchor?.side}
+      data-line={anchor?.line}
+    >
+      {showBoth ? (
+        <>
+          <span
+            className={`gutter${commented ? ' has-comment' : ''}`}
+            data-gutter=""
+          >
+            {row.oldNo ?? ''}
+          </span>
+          <span className="gutter" data-gutter="">
+            {row.newNo ?? ''}
+          </span>
+        </>
+      ) : (
+        <span
+          className={`gutter${commented ? ' has-comment' : ''}`}
+          data-gutter=""
+        >
+          {numberSide === 'old' || (numberSide === 'auto' && row.kind === 'del')
+            ? row.oldNo
+            : row.newNo}
+        </span>
+      )}
+      <span className="marker" aria-hidden="true">
+        {marker[row.kind]}
+      </span>
+      <span className="code">
+        <Code segs={row.segs} />
+        {row.noEol ? (
+          <span
+            className="no-eol"
+            title="No newline at end of file"
+            aria-label="No newline at end of file"
+          >
+            ⊘
+          </span>
+        ) : null}
+      </span>
+    </div>
+  );
+});
+
+interface HunkHeaderProps {
+  row: HunkRow;
+  busy: boolean;
+  onExpand: (gapIndex: number, direction: 'up' | 'down' | 'all') => void;
+  stageLabel: string | null;
+  onStage: (hunkIndex: number) => void;
+}
+
+function HunkHeader({
+  row,
+  busy,
+  onExpand,
+  stageLabel,
+  onStage,
+}: HunkHeaderProps) {
+  const remaining = row.remaining;
+  const canExpand = remaining === null || remaining > 0;
+  const small = remaining !== null && remaining <= expandStep;
+  return (
+    <div className={`hunk-row${row.hunkIndex === null ? ' hunk-end' : ''}`}>
+      <div className="hunk-expand">
+        {canExpand && small ? (
+          <button
+            type="button"
+            className="expand-button"
+            disabled={busy}
+            aria-label={`Show ${remaining} hidden lines`}
+            onClick={() => onExpand(row.gapIndex, 'all')}
+          >
+            <ChevronsUpDown size={16} />
+          </button>
+        ) : null}
+        {canExpand && !small && !row.first ? (
+          <button
+            type="button"
+            className="expand-button"
+            disabled={busy}
+            aria-label="Show more lines below the previous change"
+            onClick={() => onExpand(row.gapIndex, 'down')}
+          >
+            <ArrowDownToLine size={16} />
+          </button>
+        ) : null}
+        {canExpand && !small && !row.last ? (
+          <button
+            type="button"
+            className="expand-button"
+            disabled={busy}
+            aria-label="Show more lines above this change"
+            onClick={() => onExpand(row.gapIndex, 'up')}
+          >
+            <ArrowUpToLine size={16} />
+          </button>
+        ) : null}
+      </div>
+      <div className="hunk-text">
+        {row.hunkIndex === null ? (
+          canExpand ? (
+            <span className="hunk-more">
+              {remaining === null
+                ? 'Show more lines'
+                : `${remaining} more lines`}
+            </span>
+          ) : null
+        ) : (
+          <>
+            <span className="hunk-range">
+              {row.header.replace(/ @@.*$/, ' @@')}
+            </span>
+            {row.section ? (
+              <span className="hunk-section"> {row.section}</span>
+            ) : null}
+          </>
+        )}
+      </div>
+      {stageLabel && row.hunkIndex !== null ? (
+        <button
+          type="button"
+          className="hunk-stage"
+          disabled={busy}
+          onClick={() => {
+            if (row.hunkIndex !== null) onStage(row.hunkIndex);
+          }}
+        >
+          {stageLabel === 'Stage' ? <Plus size={14} /> : <Minus size={14} />}
+          {stageLabel}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+interface HunkListProps {
+  file: DiffFile;
+  comments: ReviewComment[];
+  showBoth: boolean;
+  split: boolean;
+}
+
+type DisplayItem =
+  | HunkRow
+  | { type: 'single'; key: string; row: LineRow }
+  | {
+      type: 'pair';
+      key: string;
+      left: LineRow | null;
+      right: LineRow | null;
+    };
+
+function single(row: Row): DisplayItem {
+  return row.type === 'hunk' ? row : { type: 'single', key: row.key, row };
+}
+
+function pairRows(rows: Row[]): DisplayItem[] {
+  const items: DisplayItem[] = [];
+  let index = 0;
+  while (index < rows.length) {
+    const row = rows[index];
+    if (!row) break;
+    if (row.type === 'hunk') {
+      items.push(row);
+      index++;
+      continue;
+    }
+    if (row.kind === 'ctx') {
+      items.push({ type: 'pair', key: row.key, left: row, right: row });
+      index++;
+      continue;
+    }
+    const dels: LineRow[] = [];
+    const adds: LineRow[] = [];
+    while (index < rows.length) {
+      const next = rows[index];
+      if (next?.type !== 'line' || next.kind !== 'del') break;
+      dels.push(next);
+      index++;
+    }
+    while (index < rows.length) {
+      const next = rows[index];
+      if (next?.type !== 'line' || next.kind !== 'add') break;
+      adds.push(next);
+      index++;
+    }
+    const count = Math.max(dels.length, adds.length);
+    for (let i = 0; i < count; i++) {
+      const left = dels[i] ?? null;
+      const right = adds[i] ?? null;
+      items.push({
+        type: 'pair',
+        key: `${left?.key ?? ''}|${right?.key ?? ''}`,
+        left,
+        right,
+      });
+    }
+  }
+  return items;
+}
+
+export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
+  const actions = useDiffActions();
+  const [expansions, setExpansions] = useState<Record<number, Expansion>>({});
+  const [revealed, setRevealed] = useState<Map<number, Segment[]>>(
+    () => new Map(),
+  );
+  const [total, setTotal] = useState<number | null>(file.newTotalLines);
+  const [busy, setBusy] = useState(false);
+
+  const gaps = useMemo(
+    () => computeGaps(file.hunks, total),
+    [file.hunks, total],
+  );
+
+  const stageLabel =
+    actions.allowStaging && actions.hunkStaging && file.status === 'modified'
+      ? actions.hunkStaging === 'stage'
+        ? 'Stage'
+        : 'Unstage'
+      : null;
+
+  const rows = useMemo(() => {
+    const result: Row[] = [];
+    const pushRevealed = (gap: Gap, from: number, to: number) => {
+      for (let newNo = from; newNo <= to; newNo++) {
+        const segs = revealed.get(newNo);
+        if (!segs) continue;
+        result.push({
+          type: 'line',
+          key: `x${newNo}`,
+          kind: 'ctx',
+          oldNo: newNo + gap.delta,
+          newNo,
+          segs,
+          noEol: false,
+          expanded: true,
+        });
+      }
+    };
+    gaps.forEach((gap, gapIndex) => {
+      const expansion = expansions[gapIndex] ?? { top: 0, bottom: 0 };
+      const size =
+        gap.end === null ? null : Math.max(0, gap.end - gap.start + 1);
+      const remaining =
+        size === null
+          ? null
+          : Math.max(0, size - expansion.top - expansion.bottom);
+      const hunk = file.hunks[gapIndex];
+      const isEnd = gapIndex === file.hunks.length;
+      if (isEnd && file.hunks.length === 0) return;
+      pushRevealed(gap, gap.start, gap.start + expansion.top - 1);
+      if (isEnd) {
+        if (remaining === null || remaining > 0) {
+          result.push({
+            type: 'hunk',
+            key: 'end',
+            hunkIndex: null,
+            gapIndex,
+            header: '',
+            section: '',
+            remaining,
+            first: false,
+            last: true,
+          });
+        }
+        return;
+      }
+      const showHeader =
+        remaining === null ||
+        remaining > 0 ||
+        size === 0 ||
+        stageLabel !== null;
+      if (gap.end !== null)
+        pushRevealed(gap, gap.end - expansion.bottom + 1, gap.end);
+      if (hunk && showHeader) {
+        result.push({
+          type: 'hunk',
+          key: `h${gapIndex}`,
+          hunkIndex: gapIndex,
+          gapIndex,
+          header: hunk.header,
+          section: hunk.section,
+          remaining: size === 0 ? 0 : remaining,
+          first: gapIndex === 0,
+          last: false,
+        });
+      }
+      hunk?.lines.forEach((line, lineIndex) => {
+        result.push({
+          type: 'line',
+          key: `${gapIndex}:${lineIndex}`,
+          kind: line.kind,
+          oldNo: line.oldNo,
+          newNo: line.newNo,
+          segs: line.segs,
+          noEol: line.noEol,
+          expanded: false,
+        });
+      });
+    });
+    return result;
+  }, [gaps, expansions, revealed, file.hunks, stageLabel]);
+
+  const expand = useCallback(
+    async (gapIndex: number, direction: 'up' | 'down' | 'all') => {
+      const gap = gaps[gapIndex];
+      if (!gap) return;
+      const expansion = expansions[gapIndex] ?? { top: 0, bottom: 0 };
+      const topEdge = gap.start + expansion.top;
+      const bottomEdge = gap.end === null ? null : gap.end - expansion.bottom;
+      let from: number;
+      let to: number;
+      if (direction === 'all' && bottomEdge !== null) {
+        from = topEdge;
+        to = bottomEdge;
+      } else if (direction === 'up' && bottomEdge !== null) {
+        to = bottomEdge;
+        from = Math.max(topEdge, bottomEdge - expandStep + 1);
+      } else {
+        from = topEdge;
+        to =
+          bottomEdge === null
+            ? topEdge + expandStep - 1
+            : Math.min(bottomEdge, topEdge + expandStep - 1);
+      }
+      if (to < from) return;
+      setBusy(true);
+      try {
+        const response = await api.lines(actions.view, file.path, from, to);
+        actions.mergePalette(response.palette);
+        const count = response.lines.length;
+        setRevealed((previous) => {
+          const next = new Map(previous);
+          response.lines.forEach((segs, index) =>
+            next.set(response.start + index, segs),
+          );
+          return next;
+        });
+        if (gap.end === null) setTotal(response.total);
+        setExpansions((previous) => {
+          const current = previous[gapIndex] ?? { top: 0, bottom: 0 };
+          const next =
+            direction === 'up'
+              ? { ...current, bottom: current.bottom + count }
+              : { ...current, top: current.top + count };
+          return { ...previous, [gapIndex]: next };
+        });
+      } catch (error) {
+        toast(
+          error instanceof Error ? error.message : 'Could not load lines',
+          'error',
+        );
+      } finally {
+        setBusy(false);
+      }
+    },
+    [gaps, expansions, actions, file.path],
+  );
+
+  const composer =
+    actions.composer?.path === file.path && actions.composer.side !== 'file'
+      ? actions.composer
+      : null;
+
+  const commentsByAnchor = useMemo(() => {
+    const map = new Map<string, ReviewComment[]>();
+    for (const comment of comments) {
+      if (comment.side === 'file') continue;
+      const key = commentAnchor(comment.side, comment.end);
+      const list = map.get(key) ?? [];
+      list.push(comment);
+      map.set(key, list);
+    }
+    return map;
+  }, [comments]);
+
+  const commentedLines = useMemo(() => {
+    const set = new Set<string>();
+    for (const comment of comments) {
+      if (comment.side === 'file') continue;
+      for (let line = comment.start; line <= comment.end; line++)
+        set.add(commentAnchor(comment.side, line));
+    }
+    return set;
+  }, [comments]);
+
+  const snippetFor = (
+    side: CommentSide,
+    start: number,
+    end: number,
+  ): SnippetLine[] => {
+    let firstIndex = -1;
+    let lastIndex = -1;
+    rows.forEach((row, index) => {
+      if (row.type !== 'line') return;
+      const anchor = rowSide(row);
+      if (
+        !anchor ||
+        anchor.side !== side ||
+        anchor.line < start ||
+        anchor.line > end
+      )
+        return;
+      if (firstIndex === -1) firstIndex = index;
+      lastIndex = index;
+    });
+    if (firstIndex === -1) return [];
+    const snippet: SnippetLine[] = [];
+    for (let index = firstIndex; index <= lastIndex; index++) {
+      const row = rows[index];
+      if (row?.type === 'line')
+        snippet.push({ marker: marker[row.kind], text: rowText(row) });
+    }
+    return snippet;
+  };
+
+  const onBodyClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const gutter = target.closest('[data-gutter]');
+    if (!gutter) return;
+    const lineElement = gutter.closest('.ln');
+    if (!(lineElement instanceof HTMLElement)) return;
+    const side = lineElement.dataset['side'];
+    const line = Number(lineElement.dataset['line']);
+    if ((side !== 'old' && side !== 'new') || !Number.isFinite(line)) return;
+    const current = actions.composer;
+    if (
+      current &&
+      current.path === file.path &&
+      current.side === side &&
+      !current.editingId
+    ) {
+      if (line === current.start && line === current.end) return;
+      actions.setComposer({
+        ...current,
+        start: Math.min(current.start, line),
+        end: Math.max(current.end, line),
+      });
+      return;
+    }
+    actions.setComposer({
+      path: file.path,
+      side,
+      start: line,
+      end: line,
+      editingId: null,
+      initialBody: '',
+    });
+  };
+
+  const maxLine = Math.max(
+    1,
+    total ?? 0,
+    ...file.hunks.map((hunk) =>
+      Math.max(hunk.oldStart + hunk.oldLines, hunk.newStart + hunk.newLines),
+    ),
+  );
+  const digits = String(maxLine).length;
+
+  const onStage = async (hunkIndex: number) => {
+    setBusy(true);
+    try {
+      await actions.stageHunk(file, hunkIndex);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className={`hunks${split ? ' split' : showBoth ? ' two-gutters' : ''}`}
+      style={{ '--gutter-digits': String(digits) }}
+      onClick={onBodyClick}
+    >
+      <div className="hunks-inner">
+        {(split ? pairRows(rows) : rows.map(single)).map((item) => {
+          if (item.type === 'hunk') {
+            return (
+              <HunkHeader
+                key={item.key}
+                row={item}
+                busy={busy}
+                onExpand={expand}
+                stageLabel={stageLabel}
+                onStage={onStage}
+              />
+            );
+          }
+          const halves =
+            item.type === 'single' ? [item.row] : [item.left, item.right];
+          const anchors: string[] = [];
+          for (const half of halves) {
+            const anchor = half ? rowSide(half) : null;
+            if (!anchor) continue;
+            const key = commentAnchor(anchor.side, anchor.line);
+            if (!anchors.includes(key)) anchors.push(key);
+          }
+          const view = (
+            half: LineRow | null,
+            position: 'single' | 'left' | 'right',
+          ) => {
+            if (!half) return <div key={position} className="ln ln-empty" />;
+            const anchor = rowSide(half);
+            const anchorKey = anchor
+              ? commentAnchor(anchor.side, anchor.line)
+              : null;
+            const selected = Boolean(
+              composer &&
+              anchor &&
+              anchor.side === composer.side &&
+              anchor.line >= composer.start &&
+              anchor.line <= composer.end,
+            );
+            return (
+              <LineView
+                key={position}
+                row={half}
+                showBoth={showBoth && !split}
+                selected={selected}
+                commented={anchorKey ? commentedLines.has(anchorKey) : false}
+                numberSide={
+                  position === 'left'
+                    ? 'old'
+                    : position === 'right'
+                      ? 'new'
+                      : 'auto'
+                }
+              />
+            );
+          };
+          return (
+            <Fragment key={item.key}>
+              {item.type === 'single' ? (
+                view(item.row, 'single')
+              ) : (
+                <div className="split-row">
+                  {view(item.left, 'left')}
+                  {view(item.right, 'right')}
+                </div>
+              )}
+              {anchors.map((anchorKey) => {
+                const threadComments = commentsByAnchor.get(anchorKey);
+                const composerHere = Boolean(
+                  composer &&
+                  commentAnchor(composer.side, composer.end) === anchorKey,
+                );
+                if (!threadComments && !composerHere) return null;
+                return (
+                  <div className="ln-thread" key={anchorKey}>
+                    <CommentThread
+                      file={file}
+                      comments={threadComments ?? []}
+                      composer={composerHere ? composer : null}
+                      snippet={
+                        composer && composerHere
+                          ? snippetFor(
+                              composer.side,
+                              composer.start,
+                              composer.end,
+                            )
+                          : []
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </Fragment>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

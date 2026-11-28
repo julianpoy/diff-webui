@@ -1,0 +1,6 @@
+dist
+.tmp
+pnpm-lock.yaml
+test-results
+playwright-report
+public/*.png

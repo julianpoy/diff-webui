@@ -1,0 +1,343 @@
+import { expect, test } from '@playwright/test';
+import {
+  fileSection,
+  headerOffset,
+  moreMenu,
+  openApp,
+  openDrawer,
+} from './helpers.ts';
+
+test('collapses and expands every file from the menu', async ({ page }) => {
+  await openApp(page);
+  await moreMenu(page, 'Collapse all files');
+  await expect(page.locator('.file.collapsed')).toHaveCount(17);
+  await moreMenu(page, 'Expand all files');
+  await expect(page.locator('.file.collapsed')).toHaveCount(0);
+});
+
+test('marks every file as viewed and back from the menu', async ({ page }) => {
+  await openApp(page);
+  await moreMenu(page, 'Mark all as viewed');
+  await expect(page.locator('.summary-strip')).toContainText('17 of 17 viewed');
+  await expect(page.locator('.file.collapsed')).toHaveCount(17);
+  await expect(page.locator('.end-note')).toHaveText('All files viewed.');
+  await moreMenu(page, 'Next unviewed file');
+  await expect(page.locator('.toast')).toContainText('Every file is marked');
+  await moreMenu(page, 'Mark all as not viewed');
+  await expect(page.locator('.summary-strip')).toContainText('0 of 17 viewed');
+  await expect(page.locator('.file.collapsed')).toHaveCount(0);
+});
+
+test('jumps to the next file that is not viewed', async ({ page }) => {
+  await openApp(page);
+  await fileSection(page, 'app/models.py').locator('.viewed-toggle').click();
+  await fileSection(page, 'assets/icon.svg').locator('.viewed-toggle').click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await moreMenu(page, 'Next unviewed file');
+  const offset = await headerOffset(page);
+  await expect
+    .poll(() =>
+      fileSection(page, 'assets/logo.png').evaluate((element) =>
+        Math.round(element.getBoundingClientRect().top),
+      ),
+    )
+    .toBeLessThanOrEqual(Math.round(offset) + 2);
+});
+
+test('collapses a file with its chevron and its menu', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'src/server.ts');
+  await section.getByRole('button', { name: 'Collapse src/server.ts' }).click();
+  await expect(section).toHaveClass(/collapsed/);
+  await section.getByRole('button', { name: 'Expand src/server.ts' }).click();
+  await expect(section.locator('.hunks')).toBeVisible();
+  await section
+    .getByRole('button', { name: 'More actions for src/server.ts' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Collapse file' }).click();
+  await expect(section).toHaveClass(/collapsed/);
+  await section
+    .getByRole('button', { name: 'More actions for src/server.ts' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Expand file' }).click();
+  await expect(section).not.toHaveClass(/collapsed/);
+});
+
+test('copies a file path from the file menu', async ({ page }) => {
+  await openApp(page);
+  await fileSection(page, 'src/server.ts')
+    .getByRole('button', { name: 'More actions for src/server.ts' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Copy path' }).click();
+  await expect(page.locator('.toast')).toContainText('Path copied');
+});
+
+test('comments on a whole file, then edits and deletes it', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'README.md');
+  await section
+    .getByRole('button', { name: 'More actions for README.md' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Comment on file' }).click();
+  await expect(page.locator('.composer-label')).toContainText('file');
+  await page.locator('.composer textarea').fill('Mention the new section.');
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  const card = section.locator('.comment-card');
+  await expect(card).toContainText('Mention the new section.');
+  await card.getByRole('button', { name: 'Edit' }).click();
+  await page.locator('.composer textarea').fill('Mention testing.');
+  await page.getByRole('button', { name: 'Update' }).click();
+  await expect(card).toContainText('Mention testing.');
+  await expect(page.locator('.count-badge')).toHaveText('1');
+  await card.getByRole('button', { name: 'Delete' }).click();
+  await expect(section.locator('.comment-card')).toHaveCount(0);
+  await expect(page.locator('.count-badge')).toHaveCount(0);
+});
+
+test('drops a comment draft on cancel', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'src/server.ts');
+  await section.locator('.ln-add .gutter').first().click();
+  await page.locator('.composer textarea').fill('Never mind.');
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.locator('.composer')).toHaveCount(0);
+  await expect(section.locator('.comment-card')).toHaveCount(0);
+  await expect(page.locator('.float-nav')).toBeVisible();
+});
+
+test('writes a summary, jumps to a comment and clears the review', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  await section.locator('.ln-add .gutter').last().click();
+  await page.locator('.composer textarea').fill('Check this line.');
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole('button', { name: /^Review/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Review' });
+  await dialog.getByLabel('Summary').fill('Looks good overall.');
+  await dialog.getByRole('button', { name: 'Markdown' }).click();
+  await expect(dialog.locator('.review-preview')).toContainText(
+    'Looks good overall.',
+  );
+  await dialog.getByRole('button', { name: 'Copy for Claude' }).click();
+  await expect(page.locator('.toast').first()).toContainText('Review copied');
+  await dialog.getByRole('button', { name: 'Comments' }).click();
+  await dialog.locator('.review-item').click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(section.locator('.comment-card')).toBeInViewport();
+  await page.getByRole('button', { name: /^Review/ }).click();
+  page.once('dialog', (prompt) => void prompt.accept());
+  await page.getByRole('button', { name: 'Clear' }).click();
+  await expect(page.locator('.count-badge')).toHaveCount(0);
+  await expect(dialog.getByLabel('Summary')).toHaveValue('');
+});
+
+test('steps between files with the floating buttons', async ({ page }) => {
+  await openApp(page);
+  const offset = Math.round(await headerOffset(page));
+  const top = (path: string) =>
+    fileSection(page, path).evaluate((element) =>
+      Math.round(element.getBoundingClientRect().top),
+    );
+  await page.getByRole('button', { name: 'Next file' }).click();
+  await expect.poll(() => top('app/models.py')).toBeLessThanOrEqual(offset + 2);
+  await page.getByRole('button', { name: 'Next file' }).click();
+  await expect
+    .poll(() => top('assets/icon.svg'))
+    .toBeLessThanOrEqual(offset + 2);
+  await page.getByRole('button', { name: 'Previous file' }).click();
+  await expect.poll(() => top('app/models.py')).toBeLessThanOrEqual(offset + 2);
+});
+
+test('picks a different base branch', async ({ page }) => {
+  await openApp(page, '?layers=commits');
+  await openDrawer(page);
+  await page.locator('.base-button').click();
+  const dialog = page.getByRole('dialog', { name: 'Base branch' });
+  await dialog.getByLabel('Find a branch').fill('fix');
+  await expect(dialog.locator('.branch-option')).toHaveCount(1);
+  await dialog.getByLabel('Find a branch').fill('');
+  await expect(
+    dialog.locator('.branch-option', { hasText: 'origin/main' }),
+  ).toContainText('default');
+  await dialog.locator('.branch-option', { hasText: /^main$/ }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Branch commits vs main',
+  );
+  await expect(page).toHaveURL(/base=main/);
+  await page.locator('.base-button').click();
+  await page
+    .getByRole('dialog', { name: 'Base branch' })
+    .locator('.branch-option', { hasText: 'origin/main' })
+    .click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Branch commits vs origin/main',
+  );
+});
+
+test('hides whitespace changes', async ({ page }) => {
+  await openApp(page, '?layers=unstaged');
+  const section = fileSection(page, 'src/indent.ts');
+  await expect(section.locator('.ln-add')).toHaveCount(1);
+  await openDrawer(page);
+  await page.getByRole('checkbox', { name: 'Hide whitespace changes' }).check();
+  await expect(page).toHaveURL(/ws=1/);
+  await expect(section).toHaveCount(0);
+  await expect(fileSection(page, 'src/server.ts')).toBeVisible();
+});
+
+test('filters and switches the file list layout', async ({ page }) => {
+  await openApp(page);
+  await openDrawer(page);
+  const drawer = page.locator('.drawer');
+  await expect(drawer.locator('.folder-row').first()).toBeVisible();
+  await drawer.locator('.folder-row', { hasText: /^src$/ }).click();
+  await expect(
+    drawer.locator('.file-row', { hasText: 'server.ts' }),
+  ).toHaveCount(0);
+  await drawer.locator('.folder-row', { hasText: /^src$/ }).click();
+  await expect(
+    drawer.locator('.file-row', { hasText: 'server.ts' }),
+  ).toHaveCount(1);
+  await drawer.getByRole('button', { name: 'List view' }).click();
+  await expect(drawer.locator('.folder-row')).toHaveCount(0);
+  await expect(drawer.locator('.file-row')).toHaveCount(17);
+  await drawer.getByLabel('Filter files').fill('timers');
+  await expect(drawer.locator('.file-row')).toHaveCount(1);
+  await drawer.getByRole('button', { name: 'Clear filter' }).click();
+  await expect(drawer.locator('.file-row')).toHaveCount(17);
+  await drawer.getByRole('button', { name: 'Tree view' }).click();
+  await expect(drawer.locator('.folder-row').first()).toBeVisible();
+});
+
+test('closes the drawer with a swipe to the left', async ({
+  page,
+  browserName,
+}) => {
+  test.skip(
+    browserName === 'webkit',
+    'WebKit on Linux cannot construct touch events',
+  );
+  await openApp(page);
+  await openDrawer(page);
+  await page.locator('.drawer').evaluate((element) => {
+    const point = (x: number) =>
+      new Touch({ identifier: 1, target: element, clientX: x, clientY: 300 });
+    element.dispatchEvent(
+      new TouchEvent('touchstart', {
+        bubbles: true,
+        touches: [point(300)],
+        changedTouches: [point(300)],
+      }),
+    );
+    element.dispatchEvent(
+      new TouchEvent('touchend', {
+        bubbles: true,
+        touches: [],
+        changedTouches: [point(120)],
+      }),
+    );
+  });
+  await expect(page.locator('.drawer.open')).toHaveCount(0);
+});
+
+test('shows only the commits that are picked', async ({ page }) => {
+  await openApp(page, '?layers=commits');
+  await openDrawer(page);
+  const rows = page.locator('.commit-row:not(.commit-all)');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toContainText('docs: explain timers');
+  await rows.filter({ hasText: 'docs: explain timers' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText('Last commit');
+  await expect(page.locator('.drawer .file-row')).toHaveCount(1);
+  await rows.filter({ hasText: 'feat: add timers module' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText('Last 2 commits');
+  await expect(page.locator('.drawer .file-row')).toHaveCount(2);
+  await expect(page).toHaveURL(/from=[0-9a-f]{40}/);
+  await rows.filter({ hasText: 'docs: explain timers' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    /^Commit [0-9a-f]{7}$/,
+  );
+  await expect(page.locator('.drawer .file-row')).toHaveCount(1);
+  await expect(
+    page.locator('.drawer .file-row', { hasText: 'timers.ts' }),
+  ).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    /^Commit [0-9a-f]{7}$/,
+  );
+  await openDrawer(page);
+  await page.locator('.commit-all').click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Branch commits vs origin/main',
+  );
+  await expect(page.locator('.drawer .file-row')).toHaveCount(3);
+});
+
+test('hides uncommitted changes while an older commit is picked', async ({
+  page,
+}) => {
+  await openApp(page, '?layers=commits,staged,unstaged,untracked');
+  await openDrawer(page);
+  const rows = page.locator('.commit-row:not(.commit-all)');
+  await rows.filter({ hasText: 'docs: explain timers' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Last commit + all uncommitted',
+  );
+  await rows.filter({ hasText: 'feat: add timers module' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Last 2 commits + all uncommitted',
+  );
+  await rows.filter({ hasText: 'docs: explain timers' }).click();
+  await expect(page.locator('.toast')).toContainText(
+    'Uncommitted changes are hidden',
+  );
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    /^Commit [0-9a-f]{7}$/,
+  );
+  await expect(page.locator('.layer-tile.active')).toHaveCount(1);
+  await page.locator('.layer-tile', { hasText: 'Untracked' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Last 2 commits + untracked',
+  );
+  await rows.filter({ hasText: 'feat: add percent formatter' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Branch + untracked vs origin/main',
+  );
+  await expect(page.locator('.commit-all')).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+});
+
+test('falls back to every commit when the picked ones are gone', async ({
+  page,
+}) => {
+  await openApp(page, `?layers=commits&from=${'f'.repeat(40)}`);
+  await expect(page.locator('.toast')).toContainText(
+    'no longer on this branch',
+  );
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Branch commits vs origin/main',
+  );
+});
+
+test('brings back uncommitted changes after leaving an older commit', async ({
+  page,
+}) => {
+  await openApp(page, '?layers=commits,staged,unstaged,untracked');
+  await openDrawer(page);
+  await page
+    .locator('.commit-row', { hasText: 'feat: add timers module' })
+    .click();
+  await expect(page.locator('.layer-tile.active')).toHaveCount(1);
+  await page.locator('.commit-all').click();
+  await expect(page.locator('.layer-tile.active')).toHaveCount(4);
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Branch + all uncommitted vs origin/main',
+  );
+});

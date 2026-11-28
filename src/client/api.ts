@@ -1,0 +1,136 @@
+import type { z } from 'zod';
+import { serializeLayers } from '../shared/layers.ts';
+import {
+  branchesResponseSchema,
+  diffResponseSchema,
+  errorResponseSchema,
+  fileDiffResponseSchema,
+  fingerprintResponseSchema,
+  linesResponseSchema,
+  metaResponseSchema,
+  okResponseSchema,
+  type CommitRange,
+  type HunkStageRequest,
+  type Layer,
+  type StageRequest,
+} from '../shared/schema.ts';
+
+export interface ViewParams {
+  worktree: string;
+  layers: Layer[];
+  base: string | null;
+  range: CommitRange | null;
+  ignoreWhitespace: boolean;
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function query(params: Record<string, string | null | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== null && value !== undefined) search.set(key, value);
+  }
+  return search.toString();
+}
+
+function viewQuery(
+  view: ViewParams,
+  extra: Record<string, string | null> = {},
+): string {
+  return query({
+    wt: view.worktree,
+    layers: serializeLayers(view.layers),
+    base: view.layers.includes('commits') ? view.base : null,
+    from: view.layers.includes('commits') ? (view.range?.from ?? null) : null,
+    to: view.layers.includes('commits') ? (view.range?.to ?? null) : null,
+    ws: view.ignoreWhitespace ? '1' : null,
+    ...extra,
+  });
+}
+
+async function request<T extends z.ZodType>(
+  schema: T,
+  path: string,
+  init?: RequestInit,
+): Promise<z.infer<T>> {
+  let response: Response;
+  try {
+    response = await fetch(path, init);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError')
+      throw error;
+    throw new ApiError(0, 'Could not reach the server');
+  }
+  const text = await response.text();
+  let body: unknown = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = null;
+  }
+  if (!response.ok) {
+    const parsed = errorResponseSchema.safeParse(body);
+    throw new ApiError(
+      response.status,
+      parsed.success
+        ? parsed.data.error
+        : `Request failed (${response.status})`,
+    );
+  }
+  const parsed = schema.safeParse(body);
+  if (!parsed.success)
+    throw new ApiError(response.status, 'Unexpected response from server');
+  return parsed.data;
+}
+
+export const api = {
+  meta: (signal?: AbortSignal) =>
+    request(metaResponseSchema, './api/meta', { signal }),
+  branches: (worktree: string, signal?: AbortSignal) =>
+    request(
+      branchesResponseSchema,
+      `./api/branches?${query({ wt: worktree })}`,
+      { signal },
+    ),
+  diff: (view: ViewParams, signal?: AbortSignal) =>
+    request(diffResponseSchema, `./api/diff?${viewQuery(view)}`, { signal }),
+  fingerprint: (view: ViewParams, signal?: AbortSignal) =>
+    request(fingerprintResponseSchema, `./api/fingerprint?${viewQuery(view)}`, {
+      signal,
+    }),
+  file: (view: ViewParams, path: string, oldPath: string | null) =>
+    request(
+      fileDiffResponseSchema,
+      `./api/file?${viewQuery(view, { path, oldPath })}`,
+    ),
+  lines: (view: ViewParams, path: string, start: number, end: number) =>
+    request(
+      linesResponseSchema,
+      `./api/lines?${viewQuery(view, { path, start: String(start), end: String(end) })}`,
+    ),
+  blobUrl: (
+    view: ViewParams,
+    path: string,
+    side: 'old' | 'new',
+    version: string,
+  ) => `./api/blob?${viewQuery(view, { path, side, v: version })}`,
+  stage: (body: StageRequest) =>
+    request(okResponseSchema, './api/stage', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+  stageHunk: (body: HunkStageRequest) =>
+    request(okResponseSchema, './api/stage-hunk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
+};

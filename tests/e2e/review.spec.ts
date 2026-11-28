@@ -1,0 +1,260 @@
+import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { expect, test } from '@playwright/test';
+import {
+  fileSection,
+  headerOffset,
+  longPath,
+  openApp,
+  openDrawer,
+} from './helpers.ts';
+
+const fixture = resolve('.tmp/e2e-readonly/demo-app');
+
+test('shows every changed file with its status', async ({ page }) => {
+  await openApp(page);
+  await expect(page.locator('.topbar-branch')).toHaveText('feat/timers');
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'All uncommitted changes',
+  );
+  await expect(page.locator('.file')).toHaveCount(17);
+  await expect(
+    fileSection(page, 'src/remove-me.js').locator('.status-deleted'),
+  ).toBeVisible();
+  await expect(
+    fileSection(page, 'src/new-feature.ts').locator('.status-untracked'),
+  ).toBeVisible();
+  await expect(
+    fileSection(page, 'src/modern/new-name.ts').locator('.status-renamed'),
+  ).toBeVisible();
+  await expect(
+    fileSection(page, 'src/server.ts').locator('.ln-add').first(),
+  ).toContainText('statusCode');
+});
+
+test('scrolls long file paths to the end by default', async ({ page }) => {
+  await openApp(page);
+  const scroller = fileSection(page, longPath).locator('.path-scroll');
+  await scroller.scrollIntoViewIfNeeded();
+  const metrics = await scroller.evaluate((element) => ({
+    left: element.scrollLeft,
+    max: element.scrollWidth - element.clientWidth,
+  }));
+  expect(metrics.max).toBeGreaterThan(0);
+  expect(Math.abs(metrics.left - metrics.max)).toBeLessThanOrEqual(1);
+  await expect(scroller).toHaveClass(/fade-left/);
+});
+
+test('collapses a file when it is marked as viewed and remembers it', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  await expect(section.locator('.hunks')).toBeVisible();
+  await section.locator('.viewed-toggle').click();
+  await expect(section).toHaveClass(/collapsed/);
+  await expect(section.locator('.hunks')).toHaveCount(0);
+  await expect(page.locator('.summary-strip')).toContainText('1 of 17 viewed');
+  await page.reload();
+  await expect(fileSection(page, 'app/models.py')).toHaveClass(/collapsed/);
+  await fileSection(page, 'app/models.py').locator('.viewed-toggle').click();
+  await expect(
+    fileSection(page, 'app/models.py').locator('.hunks'),
+  ).toBeVisible();
+});
+
+test('keeps the next file in view when a stuck header is checked', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  await page.evaluate(() => window.scrollTo(0, 500));
+  const offset = await headerOffset(page);
+  await section.locator('.viewed-toggle').click();
+  await expect(section).toHaveClass(/collapsed/);
+  const top = await section.evaluate(
+    (element) => element.getBoundingClientRect().top,
+  );
+  expect(Math.abs(top - offset)).toBeLessThanOrEqual(2);
+});
+
+test('switches the comparison from the drawer', async ({ page }) => {
+  await openApp(page);
+  await openDrawer(page);
+  await page.locator('.layer-tile', { hasText: 'Unstaged' }).click();
+  await page.locator('.layer-tile', { hasText: 'Untracked' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText('Staged changes');
+  await expect(page.locator('.file')).toHaveCount(2);
+  await page.locator('.layer-tile', { hasText: 'Commits' }).click();
+  await expect(page.locator('.topbar-subtitle')).toHaveText(
+    'Branch + staged vs origin/main',
+  );
+  await expect(page.locator('.commit-all')).toContainText(
+    '3 ahead of origin/main',
+  );
+  await expect(page).toHaveURL(/layers=commits%2Cstaged/);
+  await page.locator('.layer-tile', { hasText: 'Unstaged' }).click();
+  await page.locator('.layer-tile', { hasText: /^Staged/ }).click();
+  await expect(page.locator('.toast')).toContainText('must stay included');
+});
+
+test('lists files in the drawer and jumps to them', async ({ page }) => {
+  await openApp(page);
+  await openDrawer(page);
+  await expect(page.locator('.drawer .file-row')).toHaveCount(17);
+  await expect(
+    page
+      .locator('.drawer .file-row', { hasText: 'remove-me.js' })
+      .locator('.status-deleted'),
+  ).toBeVisible();
+  await page
+    .locator('.drawer .file-row', { hasText: 'notes with spaces.md' })
+    .click();
+  await expect(page.locator('.drawer.open')).toHaveCount(0);
+  const offset = await headerOffset(page);
+  await expect
+    .poll(async () =>
+      fileSection(page, 'docs/notes with spaces.md').evaluate((element) =>
+        Math.round(element.getBoundingClientRect().top),
+      ),
+    )
+    .toBeLessThanOrEqual(Math.round(offset) + 2);
+});
+
+test('switches worktrees from the dropdown', async ({ page }) => {
+  await openApp(page);
+  await openDrawer(page);
+  await page.getByRole('button', { name: 'Select worktree' }).click();
+  await expect(page.getByRole('option')).toHaveCount(2);
+  await page.getByRole('option', { name: /fix\/typo/ }).click();
+  await expect(page.locator('.topbar-branch')).toHaveText('fix/typo');
+  await expect(page.locator('.file')).toHaveCount(2);
+  await expect(page).toHaveURL(/demo-app-feature/);
+});
+
+test('adds a comment on a range and exports it for Claude', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'src/server.ts');
+  await section.locator('.ln-add .gutter').first().click();
+  await section.locator('.ln[data-line="14"][data-side="new"] .gutter').click();
+  await expect(page.locator('.composer-label')).toContainText('lines 12 to 14');
+  await page
+    .locator('.composer textarea')
+    .fill('Drop the explicit status code.');
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(section.locator('.comment-card')).toContainText(
+    'Drop the explicit status code.',
+  );
+  await expect(page.locator('.count-badge')).toHaveText('1');
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('button', { name: 'Markdown' }).click();
+  const markdown = page.locator('.review-preview');
+  await expect(markdown).toContainText('### `src/server.ts`');
+  await expect(markdown).toContainText('**Lines 12-14**');
+  await expect(markdown).toContainText('+      response.statusCode = 200;');
+  await expect(markdown).toContainText('Drop the explicit status code.');
+});
+
+test('reveals hidden context lines', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'src/server.ts');
+  await expect(
+    section.locator('.ln[data-line="1"][data-side="new"]'),
+  ).toHaveCount(0);
+  await section.getByRole('button', { name: 'Show 8 hidden lines' }).click();
+  await expect(
+    section.locator('.ln[data-line="1"][data-side="new"]'),
+  ).toContainText('createServer');
+  await expect(section.locator('.ln-expanded')).toHaveCount(8);
+  await expect(section.locator('.hunk-row')).toHaveCount(1);
+});
+
+test('loads large and generated files on demand', async ({ page }) => {
+  await openApp(page);
+  const big = fileSection(page, 'data/big.txt');
+  await expect(big).toContainText('Large diff');
+  await big.getByRole('button', { name: 'Load diff' }).click();
+  await expect(big.locator('.ln-del').first()).toContainText('line 1: value');
+  await expect(fileSection(page, 'pnpm-lock.yaml')).toContainText(
+    'Generated file',
+  );
+});
+
+test('shows before and after images', async ({ page }) => {
+  await openApp(page);
+  const images = fileSection(page, 'assets/logo.png').locator('img');
+  await expect(images).toHaveCount(2);
+  await images.first().scrollIntoViewIfNeeded();
+  await expect
+    .poll(() =>
+      images
+        .first()
+        .evaluate((image) =>
+          image instanceof HTMLImageElement ? image.naturalWidth : 0,
+        ),
+    )
+    .toBe(32);
+});
+
+test('offers no staging actions when staging is disabled', async ({ page }) => {
+  await openApp(page, '?layers=unstaged');
+  await expect(page.locator('.hunk-stage')).toHaveCount(0);
+  await fileSection(page, 'src/server.ts')
+    .getByRole('button', { name: /More actions/ })
+    .click();
+  await expect(page.getByRole('menuitem', { name: 'Stage file' })).toHaveCount(
+    0,
+  );
+  const response = await page.request.post('./api/stage', {
+    data: { worktree: fixture, action: 'stage', paths: ['src/server.ts'] },
+  });
+  expect(response.status()).toBe(400);
+});
+
+test('notices new changes on disk', async ({ page }) => {
+  const live = resolve(fixture, 'src/live.ts');
+  try {
+    await openApp(page);
+    writeFileSync(live, 'export const live = 1;\n');
+    await expect(page.locator('.stale-pill')).toBeVisible({ timeout: 12000 });
+    await page.locator('.stale-pill').click();
+    await expect(fileSection(page, 'src/live.ts')).toBeVisible();
+    await expect(page.locator('.stale-pill')).toHaveCount(0);
+  } finally {
+    rmSync(live, { force: true });
+  }
+});
+
+test('reopens a viewed file when it changes again', async ({ page }) => {
+  const notes = resolve(fixture, 'docs/notes with spaces.md');
+  const original = readFileSync(notes, 'utf8');
+  try {
+    await openApp(page);
+    const section = fileSection(page, 'docs/notes with spaces.md');
+    await section.locator('.viewed-toggle').click();
+    await expect(section).toHaveClass(/collapsed/);
+    writeFileSync(notes, `${original}A third line.\n`);
+    await page.getByRole('button', { name: /^Refresh/ }).click();
+    await expect(section.locator('.file-banner')).toContainText(
+      'Changed since you marked it as viewed',
+    );
+    await expect(section).not.toHaveClass(/collapsed/);
+    await expect(section.locator('.ln-add').last()).toContainText(
+      'A third line.',
+    );
+  } finally {
+    writeFileSync(notes, original);
+  }
+});
+
+test('switches between light and dark themes', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Dark' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await page.getByRole('button', { name: 'Light' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');
+});
