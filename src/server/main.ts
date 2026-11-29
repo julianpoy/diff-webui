@@ -1,14 +1,36 @@
 import { existsSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { getAssetKeys, getRawAsset, isSea } from 'node:sea';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { serve } from '@hono/node-server';
-import { createApp } from './app.ts';
+import { createApp, type ClientSource } from './app.ts';
 import { gitMaybe } from './git.ts';
 import { WorktreeRegistry } from './worktrees.ts';
 
-const usage = `Usage: pnpm start [repo-path] [options]
+function embeddedClient(): ClientSource {
+  const files = new Map<string, Uint8Array>();
+  for (const key of getAssetKeys()) {
+    if (key.startsWith('client/'))
+      files.set(key.slice('client/'.length), new Uint8Array(getRawAsset(key)));
+  }
+  return { kind: 'embedded', files };
+}
+
+function diskClient(dir: string | undefined): ClientSource {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const clientDir = dir ?? join(here, '..', '..', 'dist', 'client');
+  if (!existsSync(join(clientDir, 'index.html'))) {
+    process.stderr.write(
+      `Client build not found in ${clientDir}. Run "pnpm build" first.\n`,
+    );
+    process.exit(1);
+  }
+  return { kind: 'dir', dir: clientDir };
+}
+
+const usage = `Usage: diff-webui [repo-path] [options]
 
 Serve a mobile friendly web UI for reviewing the working diff of a git repo.
 
@@ -57,24 +79,18 @@ async function main() {
     process.exit(1);
   }
 
-  const here = dirname(fileURLToPath(import.meta.url));
-  const defaultClientDir = join(here, '..', '..', 'dist', 'client');
-  const clientDir = values['no-client']
+  const client = values['no-client']
     ? null
-    : (values['client-dir'] ?? defaultClientDir);
-  if (clientDir && !existsSync(join(clientDir, 'index.html'))) {
-    process.stderr.write(
-      `Client build not found in ${clientDir}. Run "pnpm build" first.\n`,
-    );
-    process.exit(1);
-  }
+    : isSea() && !values['client-dir']
+      ? embeddedClient()
+      : diskClient(values['client-dir']);
 
   const registry = new WorktreeRegistry(launchPath, launchPath);
   const worktrees = await registry.list(false);
   const app = createApp({
     registry,
     allowStaging: values['allow-staging'],
-    clientDir,
+    client,
     port,
   });
 

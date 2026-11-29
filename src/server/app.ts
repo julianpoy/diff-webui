@@ -38,8 +38,50 @@ import type { WorktreeRegistry } from './worktrees.ts';
 export interface AppOptions {
   registry: WorktreeRegistry;
   allowStaging: boolean;
-  clientDir: string | null;
+  client: ClientSource | null;
   port: number;
+}
+
+export type ClientSource =
+  | { kind: 'dir'; dir: string }
+  | { kind: 'embedded'; files: Map<string, Uint8Array> };
+
+const clientTypes: Record<string, string> = {
+  html: 'text/html; charset=utf-8',
+  js: 'text/javascript; charset=utf-8',
+  css: 'text/css; charset=utf-8',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  ico: 'image/x-icon',
+  json: 'application/json',
+  webmanifest: 'application/manifest+json',
+  woff2: 'font/woff2',
+  txt: 'text/plain; charset=utf-8',
+};
+
+function embeddedResponse(
+  files: Map<string, Uint8Array>,
+  pathname: string,
+): Response | null {
+  let path = pathname.replace(/^\/+/, '');
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    return null;
+  }
+  const found = files.get(path);
+  const name = found ? path : 'index.html';
+  const body = found ?? files.get('index.html');
+  if (!body) return null;
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  return new Response(new Uint8Array(body), {
+    headers: {
+      'Content-Type': clientTypes[ext] ?? 'application/octet-stream',
+      'Cache-Control': name.startsWith('assets/')
+        ? 'public, max-age=31536000, immutable'
+        : 'no-cache',
+    },
+  });
 }
 
 export function hostAllowed(host: string | undefined, port: number): boolean {
@@ -223,7 +265,17 @@ export function createApp(options: AppOptions) {
 
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
-  const clientDir = options.clientDir;
+  const client = options.client;
+  if (client?.kind === 'embedded') {
+    app.get('*', (c) => {
+      const response = embeddedResponse(
+        client.files,
+        new URL(c.req.url).pathname,
+      );
+      return response ?? c.json({ error: 'Not found' }, 404);
+    });
+  }
+  const clientDir = client?.kind === 'dir' ? client.dir : null;
   if (clientDir) {
     app.use('/*', serveStatic({ root: clientDir }));
     app.get('*', async (c) => {

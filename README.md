@@ -2,9 +2,24 @@
 
 A phone-first web UI to review the working diff of a git repository and its worktrees. Use it to read what Claude changed, mark files as viewed, leave line comments, and copy the review back into Claude as one message.
 
-## Quick start
+## Install
+
+Each release has a standalone binary for Linux (x64, arm64) and macOS (arm64, x64). It needs only `git`:
 
 ```sh
+gh release download --repo julianpoy/diff-webui --pattern 'diff-webui-linux-x64.tar.gz'
+tar -xzf diff-webui-linux-x64.tar.gz
+./diff-webui /path/to/your/repo --allow-staging
+```
+
+Use `linux-arm64`, `darwin-arm64` or `darwin-x64` for other machines. Check the download against `SHA256SUMS` in the same release. On macOS, a binary downloaded with a browser is quarantined. Clear that with `xattr -d com.apple.quarantine diff-webui`.
+
+## Quick start
+
+It needs Node 26 or newer (see `.nvmrc`, so `nvm use` picks it).
+
+```sh
+nvm use
 pnpm install
 pnpm build
 pnpm start /path/to/your/repo
@@ -16,6 +31,27 @@ To build and start in one step:
 
 ```sh
 pnpm serve /path/to/your/repo --allow-staging
+```
+
+## Standalone binary
+
+`pnpm build:sea` builds `dist/sea/diff-webui`, a single file that contains Node, the server and the built client. Copy it anywhere and run it. It needs only `git`:
+
+```sh
+./diff-webui /path/to/your/repo --allow-staging
+```
+
+It uses Node's [single executable applications](https://nodejs.org/api/single-executable-applications.html) support. The server is bundled into one ES module with rolldown, the client files are embedded as SEA assets, and `node --build-sea` writes them into a copy of the Node binary that runs the script. The binary is built for the platform it is built on, so build it on each target OS and CPU. On macOS the script signs the binary ad hoc with `codesign`.
+
+`pnpm test:sea` copies the binary to an empty temp folder, runs it against a new repo and checks the page, the API and the highlighting. To run the end to end tests against a binary, set `DIFF_WEBUI_BIN=/path/to/diff-webui` before `pnpm test:e2e`.
+
+### Releases
+
+The `Release` workflow checks the code, builds and smoke tests the binary on each platform, and runs the end to end tests against the Linux x64 binary. Pushing a `v*` tag also creates a GitHub release with the binaries and `SHA256SUMS`. Run the workflow by hand from the Actions tab to build without releasing.
+
+```sh
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 ## Options
@@ -68,6 +104,8 @@ This starts the API server with file watching and Vite with hot reload on port 4
 | `pnpm test`      | Unit tests (Vitest) for the parser, layers, diff and staging.                                       |
 | `pnpm test:e2e`  | Builds the client and runs Playwright on phone and desktop viewports against a generated demo repo. |
 | `pnpm format`    | Format with Prettier.                                                                               |
+| `pnpm build:sea` | Build the standalone binary in `dist/sea`.                                                          |
+| `pnpm test:sea`  | Smoke test the standalone binary.                                                                   |
 
 The end to end tests need a Playwright browser: `pnpm exec playwright install chromium`. The fixture repos are created in `.tmp/`.
 

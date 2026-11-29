@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test';
 
+const server = process.env['DIFF_WEBUI_BIN']
+  ? JSON.stringify(process.env['DIFF_WEBUI_BIN'])
+  : 'node src/server/main.ts';
 const readOnlyPort = 4301;
 const stagingPort = 4302;
 
@@ -36,12 +39,12 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: `node tests/fixtures/makeRepo.ts .tmp/e2e-readonly && node src/server/main.ts .tmp/e2e-readonly/demo-app --port ${readOnlyPort}`,
+      command: `node tests/fixtures/makeRepo.ts .tmp/e2e-readonly && ${server} .tmp/e2e-readonly/demo-app --port ${readOnlyPort}`,
       url: `${urls.readOnly}api/meta`,
       reuseExistingServer: false,
     },
     {
-      command: `node tests/fixtures/makeRepo.ts .tmp/e2e-staging && node src/server/main.ts .tmp/e2e-staging/demo-app --port ${stagingPort} --allow-staging`,
+      command: `node tests/fixtures/makeRepo.ts .tmp/e2e-staging && ${server} .tmp/e2e-staging/demo-app --port ${stagingPort} --allow-staging`,
       url: `${urls.staging}api/meta`,
       reuseExistingServer: false,
     },
