@@ -905,11 +905,14 @@ export interface BuiltDiff {
   parsed: Map<string, ParsedFile>;
 }
 
-export async function buildDiff(
+async function parseAll(
   params: DiffParams,
   pathspec: string[] | null,
-  options: BuildOptions,
-): Promise<BuiltDiff> {
+): Promise<{
+  collected: Collected;
+  tracked: ParsedFile[];
+  all: ParsedFile[];
+}> {
   const collected = await collect(params, pathspec);
   const tracked = parseDiff(collected.raw);
   const trackedPaths = new Set(
@@ -919,7 +922,15 @@ export async function buildDiff(
     params.cwd,
     collected.untracked.filter((entry) => !trackedPaths.has(entry.path)),
   );
-  const all = [...tracked, ...untracked];
+  return { collected, tracked, all: [...tracked, ...untracked] };
+}
+
+export async function buildDiff(
+  params: DiffParams,
+  pathspec: string[] | null,
+  options: BuildOptions,
+): Promise<BuiltDiff> {
+  const { collected, tracked, all } = await parseAll(params, pathspec);
   const paths = all.map((file) => file.newPath ?? file.oldPath ?? '');
   const [status, attrs] = await Promise.all([
     readStatus(params.cwd),
@@ -992,6 +1003,7 @@ export async function buildDiff(
         pathStatus?.unstaged || pathStatus?.untracked || oldStatus?.unstaged,
       ),
       canUnstage: Boolean(pathStatus?.staged || oldStatus?.staged),
+      viewedBlob: null,
     });
   }
   files.sort((a, b) => comparePaths(a.path, b.path));
@@ -1050,6 +1062,127 @@ export async function fileDiff(
   if (oldPath) pathspec.push(safeRelativePath(oldPath));
   const built = await buildDiff(params, pathspec, { deferLarge: false });
   return built.files.find((file) => file.path === target) ?? null;
+}
+
+export interface SnapshotTarget {
+  path: string;
+  oldPath: string | null;
+  hash: string;
+}
+
+async function writeBlob(cwd: string, content: Buffer): Promise<string> {
+  const out = await git(['hash-object', '-w', '--stdin'], {
+    cwd,
+    input: content,
+  });
+  return out.trim();
+}
+
+async function newSide(
+  params: DiffParams,
+  path: string,
+  ctx: SideContext,
+): Promise<Buffer> {
+  const end = diffEnds(params.layers)?.to ?? 'worktree';
+  const content = await readSide(params.cwd, end, path, ctx);
+  if (!content) return Buffer.alloc(0);
+  if (end === 'worktree') await assertListed(params.cwd, path);
+  return content;
+}
+
+export async function snapshotFiles(
+  params: DiffParams,
+  targets: SnapshotTarget[],
+): Promise<Record<string, string>> {
+  const pathspec =
+    targets.length > 100
+      ? null
+      : targets.flatMap((target) =>
+          target.oldPath
+            ? [safeRelativePath(target.path), safeRelativePath(target.oldPath)]
+            : [safeRelativePath(target.path)],
+        );
+  const { collected, all } = await parseAll(params, pathspec);
+  const hashes = new Map(
+    all.map((file) => [file.newPath ?? file.oldPath ?? '', fileHash(file)]),
+  );
+  const ctx: SideContext = { base: collected.start, head: collected.tip };
+  const blobs: Record<string, string> = {};
+  const queue = targets.filter(
+    (target) => hashes.get(target.path) === target.hash,
+  );
+  const worker = async () => {
+    for (let target = queue.shift(); target; target = queue.shift()) {
+      try {
+        const content = await newSide(params, target.path, ctx);
+        blobs[target.path] = await writeBlob(params.cwd, content);
+      } catch (error) {
+        if (!(error instanceof RequestError)) throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+  return blobs;
+}
+
+export async function sinceViewed(
+  params: DiffParams,
+  path: string,
+  blob: string,
+): Promise<DiffFile> {
+  if (!shaPattern.test(blob)) throw new RequestError(400, 'Invalid version');
+  const target = safeRelativePath(path);
+  const saved = await gitMaybe(['cat-file', '-e', `${blob}^{blob}`], {
+    cwd: params.cwd,
+  });
+  if (saved === null)
+    throw new RequestError(
+      404,
+      'The version you marked as viewed is no longer saved',
+    );
+  const content = await newSide(params, target, await sideContext(params));
+  const current = await writeBlob(params.cwd, content);
+  const raw =
+    current === blob
+      ? ''
+      : await git(
+          ['diff', ...diffFlags(params.ignoreWhitespace), blob, current],
+          {
+            cwd: params.cwd,
+          },
+        );
+  const file = parseDiff(raw)[0] ?? null;
+  const lang = detectLanguage(target);
+  const hash = sha1(`${blob}\0${raw}`).slice(0, 16);
+  const tooLarge = file
+    ? lineCount(file) > hardLineLimit || file.oversized
+    : false;
+  const hunks =
+    file && !tooLarge && !file.binary
+      ? await renderHunks(file, lang, hash)
+      : [];
+  return {
+    path: target,
+    oldPath: null,
+    status: 'modified',
+    additions: file?.additions ?? 0,
+    deletions: file?.deletions ?? 0,
+    binary: file?.binary ?? false,
+    image: false,
+    submodule: false,
+    oldMode: null,
+    newMode: null,
+    similarity: null,
+    hash,
+    lang,
+    deferred: null,
+    tooLarge,
+    hunks,
+    newTotalLines: countNewlines(content),
+    canStage: false,
+    canUnstage: false,
+    viewedBlob: blob,
+  };
 }
 
 export async function sideContext(params: DiffParams): Promise<SideContext> {

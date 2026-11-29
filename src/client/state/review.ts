@@ -14,6 +14,7 @@ import {
   type ReviewOp,
   type ReviewState,
   type Viewed,
+  type ViewedMark,
 } from '../../shared/reviewState.ts';
 import { api } from '../api.ts';
 import { createStore, readStorage, writeStorage } from './store.ts';
@@ -97,7 +98,7 @@ function writeLegacyScope(state: ReviewState, op: ReviewOp) {
         return;
       }
     else writeStorage(instructionsKey, state.instructions);
-  } else if (op.type === 'setViewed')
+  } else if (op.type === 'setViewed' || op.type === 'saveViewedBlobs')
     writeStorage(`${viewedPrefix}${op.scope}`, state.viewed[op.scope] ?? {});
   else
     writeStorage(
@@ -235,9 +236,16 @@ function newId(): string {
 
 export function setViewed(
   scope: string,
-  entries: Array<[string, string | null]>,
+  entries: Array<[string, ViewedMark | null]>,
 ) {
   dispatch({ type: 'setViewed', scope, entries });
+}
+
+export function saveViewedBlobs(
+  scope: string,
+  entries: Array<[string, string, string]>,
+) {
+  if (entries.length > 0) dispatch({ type: 'saveViewedBlobs', scope, entries });
 }
 
 export function addComment(

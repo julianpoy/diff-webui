@@ -272,6 +272,40 @@ test('reopens a viewed file when it changes again', async ({ page }) => {
   }
 });
 
+test('shows only the changes made after a file was viewed', async ({
+  page,
+}) => {
+  const notes = resolve(fixture, 'docs/notes with spaces.md');
+  const original = readFileSync(notes, 'utf8');
+  try {
+    await openApp(page);
+    const section = fileSection(page, 'docs/notes with spaces.md');
+    const saved = page.waitForResponse((response) =>
+      response.url().includes('/api/snapshot'),
+    );
+    await section.locator('.viewed-toggle').click();
+    await saved;
+    writeFileSync(notes, `${original}A third line.\n`);
+    await page.getByRole('button', { name: /^Refresh/ }).click();
+    await section
+      .getByRole('button', { name: 'Show only new changes' })
+      .click();
+    await expect(section.locator('.file-banner')).toContainText(
+      'Showing only the changes since you marked it as viewed',
+    );
+    await expect(section.locator('.ln-del')).toHaveCount(0);
+    await expect(section.locator('.ln-add')).toHaveCount(1);
+    await expect(section.locator('.ln-add')).toContainText('A third line.');
+    await section.getByRole('button', { name: 'Show all changes' }).click();
+    await expect(section.locator('.ln-del')).toHaveCount(1);
+    await expect(section.locator('.ln-add')).toHaveCount(2);
+    await section.locator('.viewed-toggle').click();
+    await expect(section).toHaveClass(/collapsed/);
+  } finally {
+    writeFileSync(notes, original);
+  }
+});
+
 test('switches between light and dark themes', async ({ page }) => {
   await openApp(page);
   await page.getByRole('button', { name: 'More', exact: true }).click();

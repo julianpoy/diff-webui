@@ -13,10 +13,12 @@ import {
   metaResponseSchema,
   okResponseSchema,
   pathsResponseSchema,
+  snapshotResponseSchema,
   stateResponseSchema,
   type CommitRange,
   type HunkStageRequest,
   type Layer,
+  type SnapshotRequest,
   type StageRequest,
 } from '../shared/schema.ts';
 
@@ -127,6 +129,17 @@ export const api = {
       `./api/lines?${viewQuery(view, { path, start: String(start), end: String(end) })}`,
       { signal },
     ),
+  sinceViewed: (view: ViewParams, path: string, blob: string) =>
+    request(
+      fileDiffResponseSchema,
+      `./api/since-viewed?${viewQuery(view, { path, blob })}`,
+    ),
+  snapshot: (view: ViewParams, files: SnapshotRequest['files']) =>
+    request(snapshotResponseSchema, `./api/snapshot?${viewQuery(view)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ files }),
+    }),
   paths: (view: ViewParams, signal?: AbortSignal) =>
     request(pathsResponseSchema, `./api/paths?${viewQuery(view)}`, { signal }),
   grep: (view: ViewParams, q: string, signal?: AbortSignal) =>

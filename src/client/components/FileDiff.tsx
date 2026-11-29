@@ -35,6 +35,7 @@ export type ViewedState = 'viewed' | 'changed' | 'none';
 interface FileDiffProps {
   file: DiffFile;
   viewedState: ViewedState;
+  canShowNew: boolean;
   collapsed: boolean;
   comments: ReviewComment[];
   deferBody: boolean;
@@ -220,9 +221,52 @@ function emptyMessage(file: DiffFile): string {
   return 'No content changes.';
 }
 
+function ChangedBanner({
+  file,
+  canShowNew,
+}: {
+  file: DiffFile;
+  canShowNew: boolean;
+}) {
+  const actions = useDiffActions();
+  const [loading, setLoading] = useState(false);
+  const onlyNew = file.viewedBlob !== null;
+  return (
+    <div className="file-banner">
+      <span>
+        {onlyNew
+          ? 'Showing only the changes since you marked it as viewed.'
+          : 'Changed since you marked it as viewed.'}
+      </span>
+      {onlyNew || canShowNew ? (
+        <button
+          type="button"
+          className="banner-button"
+          disabled={loading}
+          onClick={async () => {
+            setLoading(true);
+            try {
+              await actions.showSinceViewed(file, !onlyNew);
+            } finally {
+              setLoading(false);
+            }
+          }}
+        >
+          {onlyNew
+            ? 'Show all changes'
+            : loading
+              ? 'Loading…'
+              : 'Show only new changes'}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function FileBody({
   file,
   viewedState,
+  canShowNew,
   comments,
 }: Omit<FileDiffProps, 'collapsed' | 'deferBody'>) {
   const actions = useDiffActions();
@@ -268,7 +312,7 @@ function FileBody({
         <ImageDiff file={file} />
         {file.hunks.length > 0 ? (
           <HunkList
-            key={file.hash}
+            key={`${file.hash}:${file.viewedBlob ?? ''}`}
             file={file}
             comments={comments}
             showBoth={showBoth}
@@ -280,11 +324,17 @@ function FileBody({
   } else if (file.binary) {
     content = <Notice>Binary file not shown.</Notice>;
   } else if (file.hunks.length === 0) {
-    content = <Notice>{emptyMessage(file)}</Notice>;
+    content = (
+      <Notice>
+        {file.viewedBlob
+          ? 'No content changes since you marked it as viewed.'
+          : emptyMessage(file)}
+      </Notice>
+    );
   } else {
     content = (
       <HunkList
-        key={file.hash}
+        key={`${file.hash}:${file.viewedBlob ?? ''}`}
         file={file}
         comments={comments}
         showBoth={showBoth}
@@ -296,9 +346,7 @@ function FileBody({
   return (
     <div className="file-body">
       {viewedState === 'changed' ? (
-        <div className="file-banner">
-          Changed since you marked it as viewed.
-        </div>
+        <ChangedBanner file={file} canShowNew={canShowNew} />
       ) : null}
       {badges.length > 0 ? (
         <div className="file-badges">
@@ -334,6 +382,7 @@ function placeholderHeight(file: DiffFile): string {
 export const FileDiff = memo(function FileDiff({
   file,
   viewedState,
+  canShowNew,
   collapsed,
   comments,
   deferBody,
@@ -476,7 +525,12 @@ export const FileDiff = memo(function FileDiff({
           style={{ height: placeholderHeight(file) }}
         />
       ) : (
-        <FileBody file={file} viewedState={viewedState} comments={comments} />
+        <FileBody
+          file={file}
+          viewedState={viewedState}
+          canShowNew={canShowNew}
+          comments={comments}
+        />
       )}
     </section>
   );

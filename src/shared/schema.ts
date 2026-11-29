@@ -76,6 +76,7 @@ export const diffFileSchema = z.object({
   newTotalLines: z.number().nullable(),
   canStage: z.boolean(),
   canUnstage: z.boolean(),
+  viewedBlob: z.string().nullable(),
 });
 export type DiffFile = z.infer<typeof diffFileSchema>;
 
@@ -220,6 +221,25 @@ export const hunkStageRequestSchema = z.object({
   hunkIndex: z.number().int().min(0),
 });
 export type HunkStageRequest = z.infer<typeof hunkStageRequestSchema>;
+
+export const snapshotRequestSchema = z.object({
+  files: z
+    .array(
+      z.object({
+        path: z.string().min(1).max(4096),
+        oldPath: z.string().min(1).max(4096).nullable(),
+        hash: z.string().max(100),
+      }),
+    )
+    .min(1)
+    .max(20000),
+});
+export type SnapshotRequest = z.infer<typeof snapshotRequestSchema>;
+
+export const snapshotResponseSchema = z.object({
+  blobs: z.record(z.string(), z.string()),
+});
+export type SnapshotResponse = z.infer<typeof snapshotResponseSchema>;
 
 export const okResponseSchema = z.object({ ok: z.literal(true) });
 

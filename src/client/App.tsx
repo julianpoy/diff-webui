@@ -94,6 +94,7 @@ import {
 import {
   addComment,
   noticeStateVersion,
+  saveViewedBlobs,
   setViewed,
   startSync,
   useInstructions,
@@ -130,6 +131,11 @@ function initialView(): ViewParams {
     range,
     ignoreWhitespace: params.get('ws') === '1',
   };
+}
+
+interface SinceView {
+  forHash: string;
+  file: DiffFile;
 }
 
 interface ViewerState {
@@ -282,6 +288,9 @@ export function App() {
   const [loading, setLoading] = useState(false);
   const [stale, setStale] = useState(false);
   const [palette, setPalette] = useState<PaletteEntry[]>([]);
+  const [sinceViews, setSinceViews] = useState<Map<string, SinceView>>(
+    () => new Map(),
+  );
   const [overrides, setOverrides] = useState<Map<string, DiffFile>>(
     () => new Map(),
   );
@@ -563,14 +572,6 @@ export function App() {
     restoreAnchor(scrollAnchor.current);
   }, [settings.fontSize, settings.wrap, settings.lineNumbers, settings.layout]);
 
-  const files = useMemo(() => {
-    if (!diff) return [];
-    return diff.files.map((file) => {
-      const override = overrides.get(file.path);
-      return override && override.hash === file.hash ? override : file;
-    });
-  }, [diff, overrides]);
-
   const worktree =
     meta?.worktrees.find((entry) => entry.path === view.worktree) ?? null;
   const shownView = diffView ?? view;
@@ -582,13 +583,38 @@ export function App() {
   const viewedHashes = useViewed(viewedScope);
   const review = useReview(reviewScope);
 
+  const files = useMemo(() => {
+    if (!diff) return [];
+    return diff.files.map((file) => {
+      const mark = viewedHashes[file.path];
+      const since = sinceViews.get(file.path);
+      if (
+        since &&
+        since.forHash === file.hash &&
+        mark &&
+        mark.hash !== file.hash &&
+        mark.blob === since.file.viewedBlob
+      )
+        return {
+          ...file,
+          hunks: since.file.hunks,
+          tooLarge: since.file.tooLarge,
+          deferred: null,
+          newTotalLines: since.file.newTotalLines,
+          viewedBlob: since.file.viewedBlob,
+        };
+      const override = overrides.get(file.path);
+      return override && override.hash === file.hash ? override : file;
+    });
+  }, [diff, overrides, sinceViews, viewedHashes]);
+
   const viewedStates = useMemo(() => {
     const map = new Map<string, ViewedState>();
     for (const file of files) {
       const stored = viewedHashes[file.path];
       map.set(
         file.path,
-        stored === file.hash ? 'viewed' : stored ? 'changed' : 'none',
+        stored?.hash === file.hash ? 'viewed' : stored ? 'changed' : 'none',
       );
     }
     return map;
@@ -756,11 +782,40 @@ export function App() {
     return lockScroll();
   }, [drawerOpen, isWide]);
 
+  const saveViewedVersions = useCallback(
+    (targets: DiffFile[]) => {
+      if (targets.length === 0) return;
+      const scope = viewedScope;
+      api
+        .snapshot(
+          shownView,
+          targets.map((file) => ({
+            path: file.path,
+            oldPath: file.oldPath,
+            hash: file.hash,
+          })),
+        )
+        .then(({ blobs }) => {
+          const entries: Array<[string, string, string]> = [];
+          for (const file of targets) {
+            const blob = blobs[file.path];
+            if (blob) entries.push([file.path, file.hash, blob]);
+          }
+          saveViewedBlobs(scope, entries);
+        })
+        .catch(() => undefined);
+    },
+    [viewedScope, shownView],
+  );
+
   const toggleViewed = useCallback(
     (file: DiffFile) => {
       const viewed = viewedStates.get(file.path) === 'viewed';
       keepHeaderInPlace(file.path, () => {
-        setViewed(viewedScope, [[file.path, viewed ? null : file.hash]]);
+        setViewed(viewedScope, [
+          [file.path, viewed ? null : { hash: file.hash, blob: null }],
+        ]);
+        if (!viewed) saveViewedVersions([file]);
         setFindOpened((current) => (current === file.path ? null : current));
         if (!viewed) {
           setComposer((current) =>
@@ -777,7 +832,45 @@ export function App() {
         });
       });
     },
-    [viewedStates, viewedScope, keepHeaderInPlace],
+    [viewedStates, viewedScope, keepHeaderInPlace, saveViewedVersions],
+  );
+
+  const viewedRef = useRef(viewedHashes);
+  viewedRef.current = viewedHashes;
+
+  const showSinceViewed = useCallback(
+    async (file: DiffFile, show: boolean) => {
+      if (!show) {
+        keepHeaderInPlace(file.path, () =>
+          setSinceViews((current) => {
+            if (!current.has(file.path)) return current;
+            const next = new Map(current);
+            next.delete(file.path);
+            return next;
+          }),
+        );
+        return;
+      }
+      const blob = viewedRef.current[file.path]?.blob;
+      if (!blob) return;
+      try {
+        const response = await api.sinceViewed(shownView, file.path, blob);
+        mergePalette(response.palette);
+        const loaded = response.file;
+        if (!loaded) return;
+        keepHeaderInPlace(file.path, () =>
+          setSinceViews((current) =>
+            new Map(current).set(file.path, {
+              forHash: file.hash,
+              file: loaded,
+            }),
+          ),
+        );
+      } catch (error) {
+        toast(errorMessage(error), 'error');
+      }
+    },
+    [shownView, mergePalette, keepHeaderInPlace],
   );
 
   const toggleCollapsed = useCallback(
@@ -983,6 +1076,7 @@ export function App() {
       mergePalette,
       loadFile,
       toggleViewed,
+      showSinceViewed,
       toggleCollapsed,
       stageFile,
       stageHunk,
@@ -1005,6 +1099,7 @@ export function App() {
       mergePalette,
       loadFile,
       toggleViewed,
+      showSinceViewed,
       toggleCollapsed,
       stageFile,
       stageHunk,
@@ -1742,10 +1837,14 @@ export function App() {
       icon: <Eye size={16} />,
       disabled: files.length === 0 || viewedCount === files.length,
       onSelect: () => {
+        const unviewed = files.filter(
+          (file) => viewedStates.get(file.path) !== 'viewed',
+        );
         setViewed(
           viewedScope,
-          files.map((file) => [file.path, file.hash]),
+          unviewed.map((file) => [file.path, { hash: file.hash, blob: null }]),
         );
+        saveViewedVersions(unviewed);
         setComposer(null);
         setCollapsedOverrides(new Map());
       },
@@ -1951,6 +2050,12 @@ export function App() {
               file={file}
               deferBody={index >= renderCount}
               viewedState={viewedStates.get(file.path) ?? 'none'}
+              canShowNew={Boolean(
+                viewedHashes[file.path]?.blob &&
+                !file.binary &&
+                !file.image &&
+                !file.submodule,
+              )}
               collapsed={isCollapsed(file)}
               comments={commentsByPath.get(file.path) ?? emptyComments}
             />

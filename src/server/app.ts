@@ -11,6 +11,7 @@ import { ZodError } from 'zod';
 import { defaultLayers, diffEnds, parseLayers } from '../shared/layers.ts';
 import {
   hunkStageRequestSchema,
+  snapshotRequestSchema,
   stageRequestSchema,
   stateRequestSchema,
   type BranchesResponse,
@@ -18,6 +19,7 @@ import {
   type LinesResponse,
   type MetaResponse,
   type PathsResponse,
+  type SnapshotResponse,
   type StateResponse,
 } from '../shared/schema.ts';
 import {
@@ -31,6 +33,8 @@ import {
   readSide,
   RequestError,
   sideContext,
+  sinceViewed,
+  snapshotFiles,
   type DiffParams,
 } from './diff.ts';
 import { GitError } from './git.ts';
@@ -220,6 +224,26 @@ export function createApp(options: AppOptions) {
       params,
       requiredPath(c),
       c.req.query('oldPath') || null,
+    );
+    const body: FileDiffResponse = { file, palette: getPalette() };
+    return c.json(body);
+  });
+
+  app.post('/api/snapshot', async (c) => {
+    const params = await paramsFrom(c);
+    const request = snapshotRequestSchema.parse(await c.req.json());
+    const body: SnapshotResponse = {
+      blobs: await snapshotFiles(params, request.files),
+    };
+    return c.json(body);
+  });
+
+  app.get('/api/since-viewed', async (c) => {
+    const params = await paramsFrom(c);
+    const file = await sinceViewed(
+      params,
+      requiredPath(c),
+      c.req.query('blob') ?? '',
     );
     const body: FileDiffResponse = { file, palette: getPalette() };
     return c.json(body);

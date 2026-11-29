@@ -6,6 +6,7 @@ import {
   applyOp,
   emptyState,
   opsFromState,
+  reviewStateSchema,
   type ReviewComment,
 } from '../../src/shared/reviewState.ts';
 import { StateStore, stateFileFor } from '../../src/server/state.ts';
@@ -75,20 +76,22 @@ describe('applyOp', () => {
   });
 
   it('sets and clears viewed marks', () => {
+    const one = { hash: 'h1', blob: null };
+    const two = { hash: 'h2', blob: null };
     let state = applyOp(emptyState, {
       type: 'setViewed',
       scope: 'view',
       entries: [
-        ['a.ts', 'h1'],
-        ['b.ts', 'h2'],
+        ['a.ts', one],
+        ['b.ts', two],
       ],
     });
-    expect(state.viewed['view']).toEqual({ 'a.ts': 'h1', 'b.ts': 'h2' });
+    expect(state.viewed['view']).toEqual({ 'a.ts': one, 'b.ts': two });
     expect(
       applyOp(state, {
         type: 'setViewed',
         scope: 'view',
-        entries: [['a.ts', 'h1']],
+        entries: [['a.ts', { hash: 'h1', blob: null }]],
       }),
     ).toBe(state);
     state = applyOp(state, {
@@ -102,6 +105,43 @@ describe('applyOp', () => {
     expect(state.viewed).toEqual({});
   });
 
+  it('saves a viewed version only while the mark is unchanged', () => {
+    const state = applyOp(emptyState, {
+      type: 'setViewed',
+      scope: 'view',
+      entries: [['a.ts', { hash: 'h1', blob: null }]],
+    });
+    const saved = applyOp(state, {
+      type: 'saveViewedBlobs',
+      scope: 'view',
+      entries: [
+        ['a.ts', 'h1', 'b1'],
+        ['b.ts', 'h2', 'b2'],
+      ],
+    });
+    expect(saved.viewed['view']).toEqual({
+      'a.ts': { hash: 'h1', blob: 'b1' },
+    });
+    expect(
+      applyOp(state, {
+        type: 'saveViewedBlobs',
+        scope: 'view',
+        entries: [['a.ts', 'old', 'b1']],
+      }),
+    ).toBe(state);
+  });
+
+  it('reads viewed marks saved before versions were kept', () => {
+    const state = reviewStateSchema.parse({
+      reviews: {},
+      viewed: { view: { 'a.ts': 'h1' } },
+      instructions: null,
+    });
+    expect(state.viewed['view']).toEqual({
+      'a.ts': { hash: 'h1', blob: null },
+    });
+  });
+
   it('rebuilds a state from its own ops', () => {
     const state = applyOp(
       applyOp(emptyState, {
@@ -109,7 +149,11 @@ describe('applyOp', () => {
         scope: 'repo|/a',
         comment: comment('one'),
       }),
-      { type: 'setViewed', scope: 'view', entries: [['a.ts', 'h1']] },
+      {
+        type: 'setViewed',
+        scope: 'view',
+        entries: [['a.ts', { hash: 'h1', blob: 'b1' }]],
+      },
     );
     expect(opsFromState(state).reduce(applyOp, emptyState)).toEqual(state);
   });

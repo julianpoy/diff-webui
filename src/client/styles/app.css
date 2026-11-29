@@ -1570,12 +1570,40 @@ pre {
 }
 
 .file-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
   padding: 6px 12px;
   border-bottom: 1px solid var(--border-muted);
   background: color-mix(in srgb, var(--attention) 12%, transparent);
   color: var(--attention);
   font-size: 12px;
   font-weight: 500;
+}
+
+.banner-button {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid color-mix(in srgb, var(--attention) 45%, transparent);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--fg);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .banner-button:hover:not(:disabled) {
+    background: var(--bg-subtle);
+  }
+}
+
+.banner-button:disabled {
+  opacity: 0.6;
+  cursor: progress;
 }
 
 .file-badges {

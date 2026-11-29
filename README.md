@@ -71,7 +71,7 @@ The server has no auth of its own. Without `--allow-staging` it only runs read-o
 - GitHub style diff, one file after the other, with syntax highlighting (Shiki), word level change marks, diffstat blocks and light and dark themes.
 - Unified view on phones. On wide screens you can switch to a split (side by side) view in Settings.
 - Sticky file headers. The full path scrolls sideways and starts scrolled to the end, so the file name is always visible.
-- A "Viewed" checkbox on each file. Checking it collapses the file. The state is saved in the browser, and it resets when the file changes again.
+- A "Viewed" checkbox on each file. Checking it collapses the file. When the file changes again it opens with a "Changed since you marked it as viewed" note, and **Show only new changes** shows only what changed after you checked it. The content you viewed is kept as a git object, so this also works after a restart.
 - A left drawer with:
   - a worktree dropdown, with the number of changed files in each worktree,
   - the comparison picker,

@@ -64,9 +64,14 @@ interface Expansion {
   bottom: number;
 }
 
-function rowSide(row: LineRow): { side: CommentSide; line: number } | null {
+function rowSide(
+  row: LineRow,
+  newOnly: boolean,
+): { side: CommentSide; line: number } | null {
   if (row.kind === 'del')
-    return row.oldNo === null ? null : { side: 'old', line: row.oldNo };
+    return row.oldNo === null || newOnly
+      ? null
+      : { side: 'old', line: row.oldNo };
   return row.newNo === null ? null : { side: 'new', line: row.newNo };
 }
 
@@ -89,6 +94,7 @@ interface LineViewProps {
   marks: Range[] | null;
   current: number;
   selectionEnd: boolean;
+  newOnly: boolean;
 }
 
 const LineView = memo(function LineView({
@@ -100,8 +106,9 @@ const LineView = memo(function LineView({
   marks,
   current,
   selectionEnd,
+  newOnly,
 }: LineViewProps) {
-  const anchor = rowSide(row);
+  const anchor = rowSide(row, newOnly);
   const [hover, setHover] = useState(false);
   const add =
     anchor && (selectionEnd || hover) ? (
@@ -331,8 +338,12 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
     [file.hunks, total],
   );
 
+  const newOnly = file.viewedBlob !== null;
   const stageLabel =
-    actions.allowStaging && actions.hunkStaging && file.status === 'modified'
+    actions.allowStaging &&
+    actions.hunkStaging &&
+    file.status === 'modified' &&
+    !newOnly
       ? actions.hunkStaging === 'stage'
         ? 'Stage'
         : 'Unstage'
@@ -503,27 +514,34 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
   }, [rows, findMatcher, findChangedOnly]);
   const currentHit = find.current?.path === file.path ? find.current : null;
 
+  const lineComments = useMemo(
+    () =>
+      comments.filter(
+        (comment) =>
+          comment.side !== 'file' && !(newOnly && comment.side === 'old'),
+      ),
+    [comments, newOnly],
+  );
+
   const commentsByAnchor = useMemo(() => {
     const map = new Map<string, ReviewComment[]>();
-    for (const comment of comments) {
-      if (comment.side === 'file') continue;
+    for (const comment of lineComments) {
       const key = commentAnchor(comment.side, comment.end);
       const list = map.get(key) ?? [];
       list.push(comment);
       map.set(key, list);
     }
     return map;
-  }, [comments]);
+  }, [lineComments]);
 
   const commentedLines = useMemo(() => {
     const set = new Set<string>();
-    for (const comment of comments) {
-      if (comment.side === 'file') continue;
+    for (const comment of lineComments) {
       for (let line = comment.start; line <= comment.end; line++)
         set.add(commentAnchor(comment.side, line));
     }
     return set;
-  }, [comments]);
+  }, [lineComments]);
 
   const snippetFor = (
     side: CommentSide,
@@ -534,7 +552,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
     let lastIndex = -1;
     rows.forEach((row, index) => {
       if (row.type !== 'line') return;
-      const anchor = rowSide(row);
+      const anchor = rowSide(row, newOnly);
       if (
         !anchor ||
         anchor.side !== side ||
@@ -636,7 +654,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
             item.type === 'single' ? [item.row] : [item.left, item.right];
           const anchors: string[] = [];
           for (const half of halves) {
-            const anchor = half ? rowSide(half) : null;
+            const anchor = half ? rowSide(half, newOnly) : null;
             if (!anchor) continue;
             const key = commentAnchor(anchor.side, anchor.line);
             if (!anchors.includes(key)) anchors.push(key);
@@ -646,7 +664,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
             position: 'single' | 'left' | 'right',
           ) => {
             if (!half) return <div key={position} className="ln ln-empty" />;
-            const anchor = rowSide(half);
+            const anchor = rowSide(half, newOnly);
             const anchorKey = anchor
               ? commentAnchor(anchor.side, anchor.line)
               : null;
@@ -682,6 +700,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
                   anchor.side === selection.side &&
                   anchor.line === selection.end,
                 )}
+                newOnly={newOnly}
                 numberSide={
                   position === 'left'
                     ? 'old'

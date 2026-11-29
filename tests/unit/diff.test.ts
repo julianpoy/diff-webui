@@ -10,6 +10,8 @@ import {
   diffResponse,
   readSide,
   RequestError,
+  sinceViewed,
+  snapshotFiles,
 } from '../../src/server/diff.ts';
 import { stageHunk, stagePaths } from '../../src/server/stage.ts';
 import { makeRepo } from '../fixtures/makeRepo.ts';
@@ -356,5 +358,71 @@ describe('duplicate paths', () => {
     } finally {
       execFileSync('git', ['add', 'src/windows.txt'], { cwd: repo });
     }
+  });
+});
+
+describe('changes since a file was viewed', () => {
+  const path = 'src/new-feature.ts';
+  const view = () => params(['unstaged', 'untracked']);
+
+  async function hashOf(target: string): Promise<string> {
+    const file = (await diffResponse(view())).files.find(
+      (entry) => entry.path === target,
+    );
+    if (!file) throw new Error('missing file');
+    return file.hash;
+  }
+
+  it('shows only what changed after the saved version', async () => {
+    writeFileSync(
+      join(repo, path),
+      'export const one = 1;\nexport const two = 2;\n',
+    );
+    const saved = await snapshotFiles(view(), [
+      { path, oldPath: null, hash: await hashOf(path) },
+    ]);
+    const blob = saved[path] ?? '';
+    expect(blob).toMatch(/^[0-9a-f]{40}$/);
+    writeFileSync(
+      join(repo, path),
+      'export const one = 1;\nexport const two = 3;\n',
+    );
+    const since = await sinceViewed(view(), path, blob);
+    expect(
+      since.hunks
+        .flatMap((hunk) => hunk.lines)
+        .filter((line) => line.kind !== 'ctx')
+        .map((line) => [line.kind, line.segs.map((seg) => seg[0]).join('')]),
+    ).toEqual([
+      ['del', 'export const two = 2;'],
+      ['add', 'export const two = 3;'],
+    ]);
+    expect(since.newTotalLines).toBe(2);
+    expect(since.viewedBlob).toBe(blob);
+    expect(since.canStage).toBe(false);
+  });
+
+  it('shows no changes when the content is the same', async () => {
+    const saved = await snapshotFiles(view(), [
+      { path, oldPath: null, hash: await hashOf(path) },
+    ]);
+    const since = await sinceViewed(view(), path, saved[path] ?? '');
+    expect(since.hunks).toEqual([]);
+  });
+
+  it('does not save a version when the file changed after it was loaded', async () => {
+    const saved = await snapshotFiles(view(), [
+      { path, oldPath: null, hash: 'outdated' },
+    ]);
+    expect(saved).toEqual({});
+  });
+
+  it('reports a saved version that is gone', async () => {
+    await expect(
+      sinceViewed(view(), path, 'f'.repeat(40)),
+    ).rejects.toMatchObject({ status: 404 });
+    await expect(sinceViewed(view(), path, 'nope')).rejects.toMatchObject({
+      status: 400,
+    });
   });
 });
