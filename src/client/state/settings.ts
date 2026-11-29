@@ -10,6 +10,7 @@ const settingsSchema = z.object({
   autoRefresh: z.boolean().catch(false),
   fileList: z.enum(['tree', 'flat']).catch('tree'),
   layout: z.enum(['unified', 'split']).catch('unified'),
+  clearAfterCopy: z.boolean().catch(false),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;

@@ -140,6 +140,33 @@ test('writes a summary, jumps to a comment and clears the review', async ({
   await expect(dialog.getByLabel('Summary')).toHaveValue('');
 });
 
+test('clears the comments after copying and can undo it', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  await section.locator('.ln-add .gutter').last().tap();
+  await commentOnSelection(page);
+  await page.locator('.composer textarea').fill('Sent already.');
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.getByRole('button', { name: /^Review/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Review' });
+  await dialog.getByLabel('Summary').fill('First round.');
+  await dialog.getByLabel('Clear comments after copying').check();
+  await dialog.getByRole('button', { name: 'Copy and clear' }).click();
+  const notice = page.locator('.toast', { hasText: 'Comments cleared' });
+  await expect(notice).toContainText('Review copied');
+  await expect(page.locator('.count-badge')).toHaveCount(0);
+  await expect(dialog.getByLabel('Summary')).toHaveValue('');
+  await notice.getByRole('button', { name: 'Undo' }).click();
+  await expect(page.locator('.count-badge')).toHaveText('1');
+  await expect(dialog.getByLabel('Summary')).toHaveValue('First round.');
+  await page.reload();
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await expect(
+    page.getByRole('button', { name: 'Copy and clear' }),
+  ).toBeVisible();
+});
+
 test('steps between files with the floating buttons', async ({ page }) => {
   await openApp(page);
   const offset = Math.round(await headerOffset(page));

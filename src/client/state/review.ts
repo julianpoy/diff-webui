@@ -280,3 +280,10 @@ export function useInstructions(): string | null {
 export function setInstructions(instructions: string | null) {
   dispatch({ type: 'setInstructions', instructions });
 }
+
+export function restoreReview(scope: string, review: Review) {
+  for (const comment of review.comments)
+    dispatch({ type: 'addComment', scope, comment });
+  if (review.summary)
+    dispatch({ type: 'setSummary', scope, summary: review.summary });
+}

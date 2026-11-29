@@ -16,6 +16,7 @@ import {
 } from '../reviewInstructions.ts';
 import {
   clearReview,
+  restoreReview,
   setInstructions,
   setSummary,
   useInstructions,
@@ -294,6 +295,7 @@ export function ReviewSheet({
   onJump,
 }: ReviewSheetProps) {
   const [preview, setPreview] = useState(false);
+  const settings = useSettings();
   const grouped = useMemo(() => {
     const map = new Map<string, ReviewComment[]>();
     for (const comment of review.comments) {
@@ -306,20 +308,32 @@ export function ReviewSheet({
   const canShare = typeof navigator.share === 'function';
   const empty = review.comments.length === 0 && !review.summary.trim();
 
+  const sent = (message: string) => {
+    if (!settings.clearAfterCopy) {
+      toast(message, 'success');
+      return;
+    }
+    const kept = review;
+    clearReview(scope);
+    toast(`${message} Comments cleared.`, 'success', {
+      label: 'Undo',
+      run: () => restoreReview(scope, kept),
+    });
+  };
+
   const copy = async () => {
     const ok = await copyText(markdown);
-    toast(
-      ok
-        ? 'Review copied to the clipboard.'
-        : 'Could not copy. Use the preview to copy by hand.',
-      ok ? 'success' : 'error',
-    );
-    if (!ok) setPreview(true);
+    if (ok) sent('Review copied to the clipboard.');
+    else {
+      toast('Could not copy. Use the preview to copy by hand.', 'error');
+      setPreview(true);
+    }
   };
 
   const share = async () => {
     try {
       await navigator.share({ text: markdown });
+      sent('Review shared.');
     } catch (error) {
       if (error instanceof DOMException && error.name === 'AbortError') return;
       toast('Could not share', 'error');
@@ -333,44 +347,57 @@ export function ReviewSheet({
       onClose={onClose}
       className="review-sheet"
       footer={
-        <div className="review-actions">
-          <button
-            type="button"
-            className="button danger-outline"
-            disabled={empty}
-            onClick={() => {
-              if (
-                window.confirm(
-                  'Delete all comments and the summary for this worktree?',
-                )
-              ) {
-                clearReview(scope);
-                toast('Review cleared');
+        <>
+          <label className="clear-after-copy">
+            <input
+              type="checkbox"
+              checked={settings.clearAfterCopy}
+              onChange={(event) =>
+                updateSettings({ clearAfterCopy: event.target.checked })
               }
-            }}
-          >
-            <Trash2 size={16} /> Clear
-          </button>
-          <span className="spacer" />
-          {canShare ? (
+            />
+            Clear comments after copying
+          </label>
+          <div className="review-actions">
             <button
               type="button"
-              className="button"
+              className="button danger-outline"
               disabled={empty}
-              onClick={() => void share()}
+              onClick={() => {
+                if (
+                  window.confirm(
+                    'Delete all comments and the summary for this worktree?',
+                  )
+                ) {
+                  clearReview(scope);
+                  toast('Review cleared');
+                }
+              }}
             >
-              <Share2 size={16} /> Share
+              <Trash2 size={16} /> Clear
             </button>
-          ) : null}
-          <button
-            type="button"
-            className="button primary"
-            disabled={empty}
-            onClick={() => void copy()}
-          >
-            <Copy size={16} /> Copy review
-          </button>
-        </div>
+            <span className="spacer" />
+            {canShare ? (
+              <button
+                type="button"
+                className="button"
+                disabled={empty}
+                onClick={() => void share()}
+              >
+                <Share2 size={16} /> Share
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="button primary"
+              disabled={empty}
+              onClick={() => void copy()}
+            >
+              <Copy size={16} />{' '}
+              {settings.clearAfterCopy ? 'Copy and clear' : 'Copy review'}
+            </button>
+          </div>
+        </>
       }
     >
       <label className="review-summary">
