@@ -1937,10 +1937,6 @@ export function App() {
           </span>
           <span className="stat-add">+{additions.toLocaleString()}</span>
           <span className="stat-del">−{deletions.toLocaleString()}</span>
-          <span className="spacer" />
-          <span className="muted">
-            {viewedCount} of {files.length} viewed
-          </span>
         </div>
         {review.comments.length === 0 ? (
           <p className="comment-tip">
@@ -1984,7 +1980,8 @@ export function App() {
             commentCount={review.comments.length}
             onOpenReview={() => setSheet('review')}
             menuItems={menuItems}
-            progress={files.length ? viewedCount / files.length : 0}
+            viewed={viewedCount}
+            total={files.length}
             onFind={() => openFind(selectedText())}
             onSearchRepo={() => openRepoSearch(selectedText() ?? '')}
             onOpenTree={openTree}

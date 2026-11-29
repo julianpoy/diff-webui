@@ -20,13 +20,13 @@ test('collapses and expands every file from the menu', async ({ page }) => {
 test('marks every file as viewed and back from the menu', async ({ page }) => {
   await openApp(page);
   await moreMenu(page, 'Mark all as viewed');
-  await expect(page.locator('.summary-strip')).toContainText('17 of 17 viewed');
+  await expect(page.locator('.topbar-viewed')).toHaveText('17 / 17 viewed');
   await expect(page.locator('.file.collapsed')).toHaveCount(17);
   await expect(page.locator('.end-note')).toHaveText('All files viewed.');
   await moreMenu(page, 'Next unviewed file');
   await expect(page.locator('.toast')).toContainText('Every file is marked');
   await moreMenu(page, 'Mark all as not viewed');
-  await expect(page.locator('.summary-strip')).toContainText('0 of 17 viewed');
+  await expect(page.locator('.topbar-viewed')).toHaveText('0 / 17 viewed');
   await expect(page.locator('.file.collapsed')).toHaveCount(0);
 });
 
@@ -169,7 +169,7 @@ test('picks a different base branch', async ({ page }) => {
     dialog.locator('.branch-option', { hasText: 'origin/main' }),
   ).toContainText('default');
   await dialog.locator('.branch-option', { hasText: /^main$/ }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Branch commits vs main',
   );
   await expect(page).toHaveURL(/base=main/);
@@ -178,7 +178,7 @@ test('picks a different base branch', async ({ page }) => {
     .getByRole('dialog', { name: 'Base branch' })
     .locator('.branch-option', { hasText: 'origin/main' })
     .click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Branch commits vs origin/main',
   );
 });
@@ -263,14 +263,14 @@ test('shows only the commits that are picked', async ({ page }) => {
   await expect(rows).toHaveCount(3);
   await expect(rows.first()).toContainText('docs: explain timers');
   await rows.filter({ hasText: 'docs: explain timers' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText('Last commit');
+  await expect(page.locator('.topbar-comparison')).toHaveText('Last commit');
   await expect(page.locator('.drawer .file-row')).toHaveCount(1);
   await rows.filter({ hasText: 'feat: add timers module' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText('Last 2 commits');
+  await expect(page.locator('.topbar-comparison')).toHaveText('Last 2 commits');
   await expect(page.locator('.drawer .file-row')).toHaveCount(2);
   await expect(page).toHaveURL(/from=[0-9a-f]{40}/);
   await rows.filter({ hasText: 'docs: explain timers' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     /^Commit [0-9a-f]{7}$/,
   );
   await expect(page.locator('.drawer .file-row')).toHaveCount(1);
@@ -278,12 +278,12 @@ test('shows only the commits that are picked', async ({ page }) => {
     page.locator('.drawer .file-row', { hasText: 'timers.ts' }),
   ).toBeVisible();
   await page.reload();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     /^Commit [0-9a-f]{7}$/,
   );
   await openDrawer(page);
   await page.locator('.commit-all').click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Branch commits vs origin/main',
   );
   await expect(page.locator('.drawer .file-row')).toHaveCount(3);
@@ -296,27 +296,27 @@ test('hides uncommitted changes while an older commit is picked', async ({
   await openDrawer(page);
   const rows = page.locator('.commit-row:not(.commit-all)');
   await rows.filter({ hasText: 'docs: explain timers' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Last commit + all uncommitted',
   );
   await rows.filter({ hasText: 'feat: add timers module' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Last 2 commits + all uncommitted',
   );
   await rows.filter({ hasText: 'docs: explain timers' }).click();
   await expect(page.locator('.toast')).toContainText(
     'Uncommitted changes are hidden',
   );
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     /^Commit [0-9a-f]{7}$/,
   );
   await expect(page.locator('.layer-tile.active')).toHaveCount(1);
   await page.locator('.layer-tile', { hasText: 'Untracked' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Last 2 commits + untracked',
   );
   await rows.filter({ hasText: 'feat: add percent formatter' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Branch + untracked vs origin/main',
   );
   await expect(page.locator('.commit-all')).toHaveAttribute(
@@ -332,7 +332,7 @@ test('falls back to every commit when the picked ones are gone', async ({
   await expect(page.locator('.toast')).toContainText(
     'no longer on this branch',
   );
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Branch commits vs origin/main',
   );
 });
@@ -348,7 +348,7 @@ test('brings back uncommitted changes after leaving an older commit', async ({
   await expect(page.locator('.layer-tile.active')).toHaveCount(1);
   await page.locator('.commit-all').click();
   await expect(page.locator('.layer-tile.active')).toHaveCount(4);
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Branch + all uncommitted vs origin/main',
   );
 });

@@ -278,9 +278,6 @@ export function FileList(props: FileListProps) {
     return repoPaths.filter((path) => !inDiff.has(path) && find.test(path));
   }, [find, repoPaths, props.files]);
   const tree = useMemo(() => buildTree(filtered), [filtered]);
-  const viewedCount = props.files.filter(
-    (file) => props.viewed.get(file.path) === 'viewed',
-  ).length;
   const showTree = settings.fileList === 'tree' && !query;
 
   return (
@@ -289,9 +286,6 @@ export function FileList(props: FileListProps) {
         <h3>
           Files <span className="count">{props.files.length}</span>
         </h3>
-        <span className="muted small">
-          {viewedCount}/{props.files.length} viewed
-        </span>
         <div
           className="segmented small"
           role="group"

@@ -464,20 +464,50 @@ pre {
   white-space: nowrap;
 }
 
-.topbar-progress {
-  position: absolute;
-  right: 0;
-  bottom: -1px;
-  left: 0;
-  height: 2px;
-  overflow: hidden;
+.topbar-subtitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
 }
 
-.topbar-progress-fill {
-  height: 100%;
-  background: var(--success);
-  transform-origin: left;
-  transition: transform 0.3s ease;
+.topbar-viewed {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.topbar-viewed::after {
+  content: '·';
+  margin-left: 2px;
+}
+
+.topbar-comparison {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.viewed-ring {
+  flex: none;
+  transform: rotate(-90deg);
+}
+
+.viewed-ring circle {
+  fill: none;
+  stroke-width: 2;
+}
+
+.viewed-ring-track {
+  stroke: var(--border);
+}
+
+.viewed-ring-fill {
+  stroke: var(--success);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 0.3s ease;
 }
 
 .topbar-loading {
@@ -3296,5 +3326,12 @@ mark.find-hit.find-current {
 @media (pointer: coarse) {
   .instructions-field {
     font-size: 16px;
+  }
+}
+
+@media (max-width: 519.98px) {
+  .topbar-viewed + .topbar-comparison,
+  .topbar-viewed::after {
+    display: none;
   }
 }

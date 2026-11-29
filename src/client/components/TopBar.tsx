@@ -20,12 +20,40 @@ interface TopBarProps {
   commentCount: number;
   onOpenReview: () => void;
   menuItems: MenuEntry[];
-  progress: number;
+  viewed: number;
+  total: number;
   onFind: () => void;
   onSearchRepo: () => void;
   onOpenTree: () => void;
   findBar: ReactNode;
   ref?: Ref<HTMLElement>;
+}
+
+function ViewedRing({ viewed, total }: { viewed: number; total: number }) {
+  const radius = 5.5;
+  const length = 2 * Math.PI * radius;
+  const done = total > 0 ? Math.min(1, viewed / total) : 0;
+  return (
+    <svg
+      className={`viewed-ring${done === 1 ? ' complete' : ''}`}
+      width="14"
+      height="14"
+      viewBox="0 0 14 14"
+      aria-hidden="true"
+    >
+      <circle className="viewed-ring-track" cx="7" cy="7" r={radius} />
+      {done > 0 ? (
+        <circle
+          className="viewed-ring-fill"
+          cx="7"
+          cy="7"
+          r={radius}
+          strokeDasharray={length}
+          strokeDashoffset={length * (1 - done)}
+        />
+      ) : null}
+    </svg>
+  );
 }
 
 export function TopBar(props: TopBarProps) {
@@ -47,7 +75,15 @@ export function TopBar(props: TopBarProps) {
           onClick={props.onOpenDrawer}
         >
           <span className="topbar-branch">{props.title}</span>
-          <span className="topbar-subtitle">{props.subtitle}</span>
+          <span className="topbar-subtitle">
+            {props.total > 0 ? (
+              <span className="topbar-viewed">
+                <ViewedRing viewed={props.viewed} total={props.total} />
+                {props.viewed} / {props.total} viewed
+              </span>
+            ) : null}
+            <span className="topbar-comparison">{props.subtitle}</span>
+          </span>
         </button>
         <button
           type="button"
@@ -111,12 +147,6 @@ export function TopBar(props: TopBarProps) {
         </button>
       </div>
       {props.findBar}
-      <div className="topbar-progress" aria-hidden="true">
-        <div
-          className="topbar-progress-fill"
-          style={{ transform: `scaleX(${props.progress})` }}
-        />
-      </div>
       {props.refreshing ? (
         <div className="topbar-loading" aria-hidden="true" />
       ) : null}

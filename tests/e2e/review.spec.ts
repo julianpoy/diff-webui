@@ -15,7 +15,7 @@ const fixture = resolve('.tmp/e2e-readonly/demo-app');
 test('shows every changed file with its status', async ({ page }) => {
   await openApp(page);
   await expect(page.locator('.topbar-branch')).toHaveText('feat/timers');
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'All uncommitted changes',
   );
   await expect(page.locator('.file')).toHaveCount(17);
@@ -55,7 +55,7 @@ test('collapses a file when it is marked as viewed and remembers it', async ({
   await section.locator('.viewed-toggle').click();
   await expect(section).toHaveClass(/collapsed/);
   await expect(section.locator('.hunks')).toHaveCount(0);
-  await expect(page.locator('.summary-strip')).toContainText('1 of 17 viewed');
+  await expect(page.locator('.topbar-viewed')).toHaveText('1 / 17 viewed');
   await page.reload();
   await expect(fileSection(page, 'app/models.py')).toHaveClass(/collapsed/);
   await fileSection(page, 'app/models.py').locator('.viewed-toggle').click();
@@ -84,10 +84,10 @@ test('switches the comparison from the drawer', async ({ page }) => {
   await openDrawer(page);
   await page.locator('.layer-tile', { hasText: 'Unstaged' }).click();
   await page.locator('.layer-tile', { hasText: 'Untracked' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText('Staged changes');
+  await expect(page.locator('.topbar-comparison')).toHaveText('Staged changes');
   await expect(page.locator('.file')).toHaveCount(2);
   await page.locator('.layer-tile', { hasText: 'Commits' }).click();
-  await expect(page.locator('.topbar-subtitle')).toHaveText(
+  await expect(page.locator('.topbar-comparison')).toHaveText(
     'Branch + staged vs origin/main',
   );
   await expect(page.locator('.commit-all')).toContainText(
