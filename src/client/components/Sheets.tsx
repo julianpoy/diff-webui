@@ -243,7 +243,7 @@ export function ReviewSheet({
     const ok = await copyText(markdown);
     toast(
       ok
-        ? 'Review copied. Paste it into Claude.'
+        ? 'Review copied to the clipboard.'
         : 'Could not copy. Use the preview to copy by hand.',
       ok ? 'success' : 'error',
     );
@@ -301,7 +301,7 @@ export function ReviewSheet({
             disabled={empty}
             onClick={() => void copy()}
           >
-            <Copy size={16} /> Copy for Claude
+            <Copy size={16} /> Copy review
           </button>
         </div>
       }

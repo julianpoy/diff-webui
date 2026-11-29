@@ -79,7 +79,7 @@ export function Composer({
       <textarea
         ref={areaRef}
         value={body}
-        placeholder="Leave a comment for Claude"
+        placeholder="Leave a comment"
         rows={3}
         onChange={(event) => {
           setBody(event.target.value);

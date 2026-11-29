@@ -1,6 +1,6 @@
 # diff-webui
 
-A phone-first web UI to review the working diff of a git repository and its worktrees. Use it to read what Claude changed, mark files as viewed, leave line comments, and copy the review back into Claude as one message.
+A phone-first web UI to review the working diff of a git repository and its worktrees. Use it to read what your coding agent changed, mark files as viewed, leave line comments, and copy the review back to the agent as one message.
 
 ## Install
 
@@ -82,7 +82,7 @@ The server has no auth of its own. Without `--allow-staging` it only runs read-o
   - With Commits on, the drawer lists the branch commits with their titles. Tap one commit to show only that commit, or tap a second one to show the range between them. Uncommitted changes can only be added when the range ends at the latest commit.
   - Untracked files can be added to any selection.
   - Hide whitespace changes is a toggle.
-- Tap a line number to comment. Tap a second line number to comment on a range. The review sheet shows all comments and a summary field. **Copy for Claude** (or Share) gives markdown with file paths, line numbers, the code and your notes.
+- Tap a line number to comment. Tap a second line number to comment on a range. The review sheet shows all comments and a summary field. **Copy review** (or Share) gives markdown with file paths, line numbers, the code and your notes.
 - Expand hidden context above, below and between hunks.
 - Large and generated files (lock files, minified files, `linguist-generated`) are collapsed until you tap **Load diff**.
 - Before and after previews for changed images.
@@ -118,7 +118,7 @@ The end to end tests need a Playwright browser: `pnpm exec playwright install ch
 
 ## How it works
 
-- `src/server` is a small Hono server that runs on Node's built-in TypeScript support. It runs `git` with `GIT_OPTIONAL_LOCKS=0`, so reads never fight with git commands that Claude runs at the same time.
+- `src/server` is a small Hono server that runs on Node's built-in TypeScript support. It runs `git` with `GIT_OPTIONAL_LOCKS=0`, so reads never fight with git commands that your agent runs at the same time.
 - `src/server/parse.ts` parses unified diffs. Untracked files are read from disk and turned into new file diffs.
 - `src/client` is a React app built with Vite. Settings and unsent comment drafts stay in the browser's `localStorage`.
 - Comments, the review summary and viewed marks are saved by the server in `.git/diff-webui/state.json`. The file is in the repo's shared git folder, so all worktrees use the same file, git never tracks it, and every device that opens the server sees the same review. Changes show on other devices within a few seconds. Comments saved in a browser by an older version move to the server the first time the page loads. With `--no-persist` they stay in each browser as before.

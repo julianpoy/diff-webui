@@ -124,7 +124,7 @@ test('writes a summary, jumps to a comment and clears the review', async ({
   await expect(dialog.locator('.review-preview')).toContainText(
     'Looks good overall.',
   );
-  await dialog.getByRole('button', { name: 'Copy for Claude' }).click();
+  await dialog.getByRole('button', { name: 'Copy review' }).click();
   await expect(page.locator('.toast').first()).toContainText('Review copied');
   await dialog.getByRole('button', { name: 'Comments' }).click();
   await dialog.locator('.review-item').click();

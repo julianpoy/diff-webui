@@ -1741,7 +1741,7 @@ export function App() {
         </div>
         {review.comments.length === 0 ? (
           <p className="comment-tip">
-            Tip: tap or click a line number to leave a comment for Claude.
+            Tip: tap or click a line number to leave a comment.
           </p>
         ) : null}
         <div className={`files${diffIsCurrent ? '' : ' dimmed'}`}>

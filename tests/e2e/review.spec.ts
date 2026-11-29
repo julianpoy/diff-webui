@@ -132,9 +132,7 @@ test('switches worktrees from the dropdown', async ({ page }) => {
   await expect(page).toHaveURL(/demo-app-feature/);
 });
 
-test('adds a comment on a range and exports it for Claude', async ({
-  page,
-}) => {
+test('adds a comment on a range and exports the review', async ({ page }) => {
   await openApp(page);
   const section = fileSection(page, 'src/server.ts');
   await section.locator('.ln-add .gutter').first().click();
