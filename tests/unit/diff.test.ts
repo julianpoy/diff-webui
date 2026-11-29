@@ -13,6 +13,7 @@ import {
   sinceViewed,
   snapshotFiles,
 } from '../../src/server/diff.ts';
+import { locateComments, locateLines } from '../../src/server/anchors.ts';
 import { stageHunk, stagePaths } from '../../src/server/stage.ts';
 import { makeRepo } from '../fixtures/makeRepo.ts';
 
@@ -423,6 +424,53 @@ describe('changes since a file was viewed', () => {
     ).rejects.toMatchObject({ status: 404 });
     await expect(sinceViewed(view(), path, 'nope')).rejects.toMatchObject({
       status: 400,
+    });
+  });
+});
+
+describe('comment anchors', () => {
+  it('finds lines at their place, where they moved, or nowhere', () => {
+    const lines = ['a', 'b', 'c', 'b', 'c', 'd'];
+    expect(locateLines(lines, ['b', 'c'], 2)).toBe(2);
+    expect(locateLines(lines, ['b', 'c'], 5)).toBe(4);
+    expect(locateLines(lines, ['c', 'd'], 1)).toBe(5);
+    expect(locateLines(lines, ['x'], 1)).toBeNull();
+    expect(locateLines(lines, ['d', 'e'], 6)).toBeNull();
+  });
+
+  it('places comments against the current files', async () => {
+    const path = 'src/new-feature.ts';
+    writeFileSync(
+      join(repo, path),
+      'export const moved = 0;\nexport const one = 1;\nexport const two = 2;\n',
+    );
+    const anchors = await locateComments(params(['unstaged', 'untracked']), [
+      {
+        id: 'moved',
+        path,
+        side: 'new',
+        start: 1,
+        lines: ['export const one = 1;'],
+      },
+      {
+        id: 'gone',
+        path,
+        side: 'new',
+        start: 2,
+        lines: ['export const two = 3;'],
+      },
+      {
+        id: 'missing',
+        path: 'src/none.ts',
+        side: 'new',
+        start: 1,
+        lines: ['x'],
+      },
+    ]);
+    expect(anchors).toEqual({
+      moved: { start: 2, end: 2 },
+      gone: null,
+      missing: null,
     });
   });
 });

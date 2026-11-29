@@ -18,7 +18,7 @@ import type { Range } from '../../shared/search.ts';
 import { api } from '../api.ts';
 import { lineMarks, useFind } from '../find.ts';
 import { computeGaps, type Gap } from '../gaps.ts';
-import { useDiffActions } from '../diffContext.ts';
+import { atFileLevel, useDiffActions } from '../diffContext.ts';
 import { lineOf, useLineDrag } from '../lineDrag.ts';
 import { selectionFor } from '../lineSelection.ts';
 import {
@@ -489,7 +489,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
 
   const composer =
     actions.composer?.path === file.path &&
-    actions.composer.side !== 'file' &&
+    !atFileLevel(actions.composer, actions.outdated) &&
     actions.composer.origin === 'diff'
       ? actions.composer
       : null;
@@ -518,9 +518,11 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
     () =>
       comments.filter(
         (comment) =>
-          comment.side !== 'file' && !(newOnly && comment.side === 'old'),
+          comment.side !== 'file' &&
+          !actions.outdated.has(comment.id) &&
+          !(newOnly && comment.side === 'old'),
       ),
-    [comments, newOnly],
+    [comments, newOnly, actions.outdated],
   );
 
   const commentsByAnchor = useMemo(() => {

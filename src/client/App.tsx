@@ -33,6 +33,7 @@ import {
   serializeLayers,
 } from '../shared/layers.ts';
 import type {
+  Anchors,
   BranchesResponse,
   Commit,
   CommitRange,
@@ -620,15 +621,83 @@ export function App() {
     return map;
   }, [files, viewedHashes]);
 
+  const anchorRequest = useMemo(
+    () =>
+      review.comments.flatMap((comment) => {
+        if (comment.side === 'file') return [];
+        const skip = comment.side === 'new' ? '-' : '+';
+        const lines = comment.snippet
+          .filter((line) => line.marker !== skip)
+          .map((line) => line.text);
+        if (lines.length !== comment.end - comment.start + 1) return [];
+        return [
+          {
+            id: comment.id,
+            path: comment.path,
+            side: comment.side,
+            start: comment.start,
+            lines,
+          },
+        ];
+      }),
+    [review.comments],
+  );
+
+  const [placement, setPlacement] = useState<{
+    key: string;
+    anchors: Anchors;
+  }>({ key: '', anchors: {} });
+
+  useEffect(() => {
+    if (!fingerprint || !diffIsCurrent || !diffView) return;
+    if (anchorRequest.length === 0) return;
+    const controller = new AbortController();
+    const key = viewKey(diffView);
+    api
+      .anchors(diffView, anchorRequest, controller.signal)
+      .then(({ anchors }) => setPlacement({ key, anchors }))
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [fingerprint, diffIsCurrent, diffView, anchorRequest]);
+
+  const anchors =
+    diffView && placement.key === viewKey(diffView)
+      ? placement.anchors
+      : emptyAnchors;
+
+  const outdated = useMemo(
+    () =>
+      new Set(
+        review.comments
+          .filter((comment) => anchors[comment.id] === null)
+          .map((comment) => comment.id),
+      ),
+    [review.comments, anchors],
+  );
+
+  const placedReview = useMemo(
+    () => ({
+      ...review,
+      comments: review.comments.map((comment) => {
+        const anchor = anchors[comment.id];
+        return anchor &&
+          (anchor.start !== comment.start || anchor.end !== comment.end)
+          ? { ...comment, start: anchor.start, end: anchor.end }
+          : comment;
+      }),
+    }),
+    [review, anchors],
+  );
+
   const commentsByPath = useMemo(() => {
     const map = new Map<string, ReviewComment[]>();
-    for (const comment of review.comments) {
+    for (const comment of placedReview.comments) {
       const list = map.get(comment.path) ?? [];
       list.push(comment);
       map.set(comment.path, list);
     }
     return map;
-  }, [review.comments]);
+  }, [placedReview.comments]);
 
   const commentCounts = useMemo(() => {
     const map = new Map<string, number>();
@@ -1063,6 +1132,7 @@ export function App() {
     () => ({
       view: diffView ?? view,
       reviewScope,
+      outdated,
       allowStaging: meta?.allowStaging ?? false,
       hunkStaging,
       composer,
@@ -1086,6 +1156,7 @@ export function App() {
       diffView,
       view,
       reviewScope,
+      outdated,
       meta?.allowStaging,
       hunkStaging,
       composer,
@@ -1770,8 +1841,9 @@ export function App() {
   const storedInstructions = useInstructions();
   const markdown = useMemo(
     () =>
-      reviewToMarkdown(review, {
+      reviewToMarkdown(placedReview, {
         instructions: resolveInstructions(storedInstructions),
+        outdated,
         branch: worktree?.branch ?? null,
         worktreeName: worktree?.name ?? '',
         comparison,
@@ -1783,7 +1855,15 @@ export function App() {
           ]),
         ]),
       }),
-    [review, worktree, comparison, files, extraLangs, storedInstructions],
+    [
+      placedReview,
+      outdated,
+      worktree,
+      comparison,
+      files,
+      extraLangs,
+      storedInstructions,
+    ],
   );
 
   const allowStaging = meta?.allowStaging ?? false;
@@ -2286,7 +2366,8 @@ export function App() {
           <ReviewSheet
             open={sheet === 'review'}
             onClose={closeSheet}
-            review={review}
+            review={placedReview}
+            outdated={outdated}
             scope={reviewScope}
             markdown={markdown}
             presentPaths={presentPaths}
@@ -2307,6 +2388,7 @@ export function App() {
 }
 
 const emptyComments: ReviewComment[] = [];
+const emptyAnchors: Anchors = {};
 const emptyRemote = new Map<string, RemoteHits>();
 const emptyMatches: FindMatch[] = [];
 const emptyCommits: Commit[] = [];

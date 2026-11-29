@@ -2,6 +2,7 @@ import type { z } from 'zod';
 import { serializeLayers } from '../shared/layers.ts';
 import type { ReviewOp } from '../shared/reviewState.ts';
 import {
+  anchorResponseSchema,
   branchesResponseSchema,
   diffResponseSchema,
   diffSearchResponseSchema,
@@ -15,6 +16,7 @@ import {
   pathsResponseSchema,
   snapshotResponseSchema,
   stateResponseSchema,
+  type AnchorRequest,
   type CommitRange,
   type HunkStageRequest,
   type Layer,
@@ -129,6 +131,17 @@ export const api = {
       `./api/lines?${viewQuery(view, { path, start: String(start), end: String(end) })}`,
       { signal },
     ),
+  anchors: (
+    view: ViewParams,
+    comments: AnchorRequest['comments'],
+    signal?: AbortSignal,
+  ) =>
+    request(anchorResponseSchema, `./api/anchors?${viewQuery(view)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ comments }),
+      signal,
+    }),
   sinceViewed: (view: ViewParams, path: string, blob: string) =>
     request(
       fileDiffResponseSchema,

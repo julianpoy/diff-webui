@@ -24,7 +24,7 @@ import type { Segment } from '../../shared/schema.ts';
 import { matcher, type Range } from '../../shared/search.ts';
 import { api, ApiError, type ViewParams } from '../api.ts';
 import { copyText } from '../clipboard.ts';
-import { useDiffActions } from '../diffContext.ts';
+import { atFileLevel, useDiffActions } from '../diffContext.ts';
 import { sameMatch, textMatches, type FindMatch } from '../find.ts';
 import { lineOf, useLineDrag } from '../lineDrag.ts';
 import { selectionFor } from '../lineSelection.ts';
@@ -470,13 +470,14 @@ export function FileViewer(props: FileViewerProps) {
   const composer =
     actions.composer?.origin === 'viewer' &&
     actions.composer.path === path &&
-    actions.composer.side === 'new'
+    actions.composer.side === 'new' &&
+    !atFileLevel(actions.composer, actions.outdated)
       ? actions.composer
       : null;
   const fileComposer =
     actions.composer?.origin === 'viewer' &&
     actions.composer.path === path &&
-    actions.composer.side === 'file'
+    atFileLevel(actions.composer, actions.outdated)
       ? actions.composer
       : null;
 
@@ -502,10 +503,10 @@ export function FileViewer(props: FileViewerProps) {
   const selection = selectionFor(actions.selection, path, 'viewer');
   const highlight = drag.span ?? composer ?? selection;
   const lineComments = props.comments.filter(
-    (comment) => comment.side === 'new',
+    (comment) => comment.side === 'new' && !actions.outdated.has(comment.id),
   );
   const fileComments = props.comments.filter(
-    (comment) => comment.side === 'file',
+    (comment) => comment.side === 'file' || actions.outdated.has(comment.id),
   );
   const byAnchor = new Map<number, ReviewComment[]>();
   const commented = new Set<number>();

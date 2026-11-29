@@ -279,6 +279,7 @@ interface ReviewSheetProps {
   open: boolean;
   onClose: () => void;
   review: Review;
+  outdated: ReadonlySet<string>;
   scope: string;
   markdown: string;
   presentPaths: Set<string>;
@@ -289,6 +290,7 @@ export function ReviewSheet({
   open,
   onClose,
   review,
+  outdated,
   scope,
   markdown,
   presentPaths,
@@ -465,6 +467,9 @@ export function ReviewSheet({
                             : `L${comment.start}-${comment.end}`}
                         {comment.side === 'old' ? ' (old)' : ''}
                       </span>
+                      {outdated.has(comment.id) ? (
+                        <span className="badge outdated-badge">outdated</span>
+                      ) : null}
                       <span className="review-body">{comment.body}</span>
                     </button>
                   </li>

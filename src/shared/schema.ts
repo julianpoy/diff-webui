@@ -241,6 +241,30 @@ export const snapshotResponseSchema = z.object({
 });
 export type SnapshotResponse = z.infer<typeof snapshotResponseSchema>;
 
+export const anchorRequestSchema = z.object({
+  comments: z
+    .array(
+      z.object({
+        id: z.string().max(100),
+        path: z.string().min(1).max(4096),
+        side: z.enum(['old', 'new']),
+        start: z.number().int().min(1),
+        lines: z.array(z.string().max(20000)).min(1).max(2000),
+      }),
+    )
+    .max(5000),
+});
+export type AnchorRequest = z.infer<typeof anchorRequestSchema>;
+
+export const anchorsSchema = z.record(
+  z.string(),
+  z.object({ start: z.number(), end: z.number() }).nullable(),
+);
+export type Anchors = z.infer<typeof anchorsSchema>;
+
+export const anchorResponseSchema = z.object({ anchors: anchorsSchema });
+export type AnchorResponse = z.infer<typeof anchorResponseSchema>;
+
 export const okResponseSchema = z.object({ ok: z.literal(true) });
 
 export const errorResponseSchema = z.object({ error: z.string() });

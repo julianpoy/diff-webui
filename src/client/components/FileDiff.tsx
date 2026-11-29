@@ -21,7 +21,7 @@ import {
 import type { DiffFile } from '../../shared/schema.ts';
 import { api } from '../api.ts';
 import { copyText } from '../clipboard.ts';
-import { useDiffActions } from '../diffContext.ts';
+import { atFileLevel, useDiffActions } from '../diffContext.ts';
 import type { ReviewComment } from '../state/review.ts';
 import { useShowBothNumbers, useSplitView } from '../state/settings.ts';
 import { HunkList } from './HunkList.tsx';
@@ -272,12 +272,15 @@ function FileBody({
   const actions = useDiffActions();
   const showBoth = useShowBothNumbers();
   const split = useSplitView();
-  const fileComments = comments.filter((comment) => comment.side === 'file');
+  const fileComments = comments.filter(
+    (comment) => comment.side === 'file' || actions.outdated.has(comment.id),
+  );
   const composer =
     actions.composer?.path === file.path && actions.composer.origin === 'diff'
       ? actions.composer
       : null;
-  const fileComposer = composer?.side === 'file' ? composer : null;
+  const fileComposer =
+    composer && atFileLevel(composer, actions.outdated) ? composer : null;
   const badges: string[] = [];
   if (file.oldPath && file.similarity !== null) {
     badges.push(

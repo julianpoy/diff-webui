@@ -8,14 +8,22 @@ import {
 } from '../state/review.ts';
 import { parseBody, suggestedLines, suggestionBlock } from '../suggestion.ts';
 
+function rangeText(
+  side: ReviewComment['side'],
+  start: number,
+  end: number,
+): string {
+  if (side === 'file') return 'this file';
+  const range = start === end ? `line ${start}` : `lines ${start} to ${end}`;
+  return side === 'old' ? `removed ${range}` : range;
+}
+
 function rangeLabel(
   side: ReviewComment['side'],
   start: number,
   end: number,
 ): string {
-  if (side === 'file') return 'Comment on this file';
-  const range = start === end ? `line ${start}` : `lines ${start} to ${end}`;
-  return side === 'old' ? `Comment on removed ${range}` : `Comment on ${range}`;
+  return `Comment on ${rangeText(side, start, end)}`;
 }
 
 const drafts = new Map<string, string>();
@@ -162,8 +170,23 @@ export function CommentCard({
   origin: ComposerState['origin'];
 }) {
   const actions = useDiffActions();
+  const outdated = actions.outdated.has(comment.id);
   return (
-    <article className="comment-card">
+    <article className={`comment-card${outdated ? ' outdated' : ''}`}>
+      {outdated ? (
+        <figure className="suggestion outdated-code">
+          <figcaption className="suggestion-title">
+            <span className="badge outdated-badge">Outdated</span>
+            The code on {rangeText(
+              comment.side,
+              comment.start,
+              comment.end,
+            )}{' '}
+            has changed since this comment.
+          </figcaption>
+          <SnippetLines lines={comment.snippet} />
+        </figure>
+      ) : null}
       {parseBody(comment.body).map((part, index) =>
         part.type === 'text' ? (
           <p key={index} className="comment-body">
@@ -207,6 +230,30 @@ export function CommentCard({
   );
 }
 
+const markerClass: Record<SnippetLine['marker'], string> = {
+  '+': 'add',
+  '-': 'del',
+  ' ': 'ctx',
+};
+
+function SnippetLines({ lines }: { lines: SnippetLine[] }) {
+  return (
+    <div className="suggestion-lines">
+      {lines.map((line, index) => (
+        <div
+          key={index}
+          className={`suggestion-line ${markerClass[line.marker]}`}
+        >
+          <span className="marker" aria-hidden="true">
+            {line.marker}
+          </span>
+          <span className="suggestion-text">{line.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Suggestion({
   original,
   lines,
@@ -217,24 +264,12 @@ function Suggestion({
   return (
     <figure className="suggestion">
       <figcaption className="suggestion-title">Suggested change</figcaption>
-      <div className="suggestion-lines">
-        {original.map((line, index) => (
-          <div key={`old${index}`} className="suggestion-line del">
-            <span className="marker" aria-hidden="true">
-              -
-            </span>
-            <span className="suggestion-text">{line}</span>
-          </div>
-        ))}
-        {lines.map((line, index) => (
-          <div key={`new${index}`} className="suggestion-line add">
-            <span className="marker" aria-hidden="true">
-              +
-            </span>
-            <span className="suggestion-text">{line}</span>
-          </div>
-        ))}
-      </div>
+      <SnippetLines
+        lines={[
+          ...original.map((text): SnippetLine => ({ marker: '-', text })),
+          ...lines.map((text): SnippetLine => ({ marker: '+', text })),
+        ]}
+      />
     </figure>
   );
 }

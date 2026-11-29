@@ -1996,6 +1996,19 @@ pre {
   padding-right: 10px;
 }
 
+.comment-card.outdated .suggestion {
+  margin-bottom: 8px;
+}
+
+.suggestion-title .outdated-badge {
+  margin-right: 6px;
+}
+
+.outdated-badge {
+  border-color: color-mix(in srgb, var(--attention) 45%, transparent);
+  color: var(--attention);
+}
+
 .composer-actions .suggest-button {
   margin-right: auto;
 }

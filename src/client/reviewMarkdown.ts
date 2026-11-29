@@ -7,6 +7,7 @@ export interface ReviewContext {
   comparison: string;
   languages: Map<string, string | null>;
   instructions: string;
+  outdated: ReadonlySet<string>;
 }
 
 const fenceLanguages: Record<string, string> = {
@@ -16,12 +17,14 @@ const fenceLanguages: Record<string, string> = {
   python: 'py',
 };
 
-function lineLabel(comment: ReviewComment): string {
+function lineLabel(comment: ReviewComment, outdated: boolean): string {
   if (comment.side === 'file') return 'Whole file';
   const range =
     comment.start === comment.end
       ? `Line ${comment.start}`
       : `Lines ${comment.start}-${comment.end}`;
+  if (outdated)
+    return `${range}, outdated: this code has changed since the comment was written, and the code below shows how it was`;
   return comment.side === 'old'
     ? `${range} (removed lines, old numbering)`
     : range;
@@ -82,7 +85,9 @@ export function reviewToMarkdown(
       const section = [`### \`${path}\``];
       for (const comment of sorted) {
         const lang = context.languages.get(path) ?? null;
-        const lines = [`**${lineLabel(comment)}**`];
+        const lines = [
+          `**${lineLabel(comment, context.outdated.has(comment.id))}**`,
+        ];
         if (comment.snippet.length > 0)
           lines.push(fence(comment.snippet, lang));
         lines.push(bodyToMarkdown(comment, lang));

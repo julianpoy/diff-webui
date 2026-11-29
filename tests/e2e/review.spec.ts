@@ -335,6 +335,52 @@ test('shows only the changes made after a file was viewed', async ({
   }
 });
 
+test('keeps comments on their code when it moves or changes', async ({
+  page,
+}) => {
+  const notes = resolve(fixture, 'docs/notes with spaces.md');
+  const original = readFileSync(notes, 'utf8');
+  try {
+    await openApp(page);
+    const section = fileSection(page, 'docs/notes with spaces.md');
+    await section.locator('.ln[data-line="2"][data-side="new"] .gutter').tap();
+    await commentOnSelection(page);
+    await page.locator('.composer textarea').fill('Say more here.');
+    await page.getByRole('button', { name: 'Comment', exact: true }).click();
+    await expect(section.locator('.comment-card')).toBeVisible();
+    writeFileSync(notes, `Intro.\n${original}`);
+    await page.getByRole('button', { name: /^Refresh/ }).click();
+    await expect(section.locator('.ln[data-line="3"]')).toContainText(
+      'More notes, edited.',
+    );
+    await page.getByRole('button', { name: /^Review/ }).click();
+    await expect(page.locator('.review-line')).toHaveText('L3');
+    await page.keyboard.press('Escape');
+    await expect(section.locator('.gutter.has-comment')).toHaveCount(1);
+    writeFileSync(notes, 'Intro.\nSome notes.\nMore notes, rewritten.\n');
+    await page.getByRole('button', { name: /^Refresh/ }).click();
+    const card = section.locator('.comment-card.outdated');
+    await expect(card).toContainText('Outdated');
+    await expect(card).toContainText('More notes, edited.');
+    await expect(section.locator('.gutter.has-comment')).toHaveCount(0);
+    await card.getByRole('button', { name: 'Edit' }).click();
+    await expect(section.locator('.composer textarea')).toHaveValue(
+      'Say more here.',
+    );
+    await section.locator('.composer textarea').fill('Say even more here.');
+    await page.getByRole('button', { name: 'Update' }).click();
+    await expect(card).toContainText('Say even more here.');
+    await page.getByRole('button', { name: /^Review/ }).click();
+    await expect(page.locator('.review-item .outdated-badge')).toBeVisible();
+    await page.getByRole('button', { name: 'Markdown' }).click();
+    await expect(page.locator('.review-preview')).toContainText(
+      'Line 2, outdated',
+    );
+  } finally {
+    writeFileSync(notes, original);
+  }
+});
+
 test('switches between light and dark themes', async ({ page }) => {
   await openApp(page);
   await page.getByRole('button', { name: 'More', exact: true }).click();

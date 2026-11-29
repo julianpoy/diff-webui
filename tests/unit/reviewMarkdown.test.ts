@@ -34,6 +34,7 @@ function markdown(instructions: string) {
     comparison: 'All uncommitted changes',
     languages: new Map([['src/app.ts', 'typescript']]),
     instructions,
+    outdated: new Set<string>(),
   });
 }
 
@@ -119,11 +120,29 @@ describe('suggested changes', () => {
         comparison: 'All uncommitted changes',
         languages: new Map([['src/app.ts', 'typescript']]),
         instructions: '',
+        outdated: new Set<string>(),
       },
     );
     expect(text).toContain(
       'Use b.\n\nSuggested change: replace the lines shown above with exactly this:\n```ts\nconst b = 1;\n```',
     );
     expect(text).not.toContain('```suggestion');
+  });
+});
+
+describe('outdated comments in the copied review', () => {
+  it('says the code changed and shows it as it was', () => {
+    const text = reviewToMarkdown(review, {
+      branch: 'feat/x',
+      worktreeName: 'app',
+      comparison: 'All uncommitted changes',
+      languages: new Map(),
+      instructions: '',
+      outdated: new Set(['one']),
+    });
+    expect(text).toContain(
+      '**Line 3, outdated: this code has changed since the comment was written, and the code below shows how it was**',
+    );
+    expect(text).toContain('+const a = 1;');
   });
 });

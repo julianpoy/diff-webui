@@ -14,9 +14,20 @@ export interface ComposerState {
   origin: 'diff' | 'viewer';
 }
 
+export function atFileLevel(
+  composer: ComposerState,
+  outdated: ReadonlySet<string>,
+): boolean {
+  return (
+    composer.side === 'file' ||
+    (composer.editingId !== null && outdated.has(composer.editingId))
+  );
+}
+
 export interface DiffActions {
   view: ViewParams;
   reviewScope: string;
+  outdated: ReadonlySet<string>;
   allowStaging: boolean;
   hunkStaging: 'stage' | 'unstage' | null;
   composer: ComposerState | null;

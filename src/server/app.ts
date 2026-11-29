@@ -10,10 +10,12 @@ import { secureHeaders } from 'hono/secure-headers';
 import { ZodError } from 'zod';
 import { defaultLayers, diffEnds, parseLayers } from '../shared/layers.ts';
 import {
+  anchorRequestSchema,
   hunkStageRequestSchema,
   snapshotRequestSchema,
   stageRequestSchema,
   stateRequestSchema,
+  type AnchorResponse,
   type BranchesResponse,
   type FileDiffResponse,
   type LinesResponse,
@@ -37,6 +39,7 @@ import {
   snapshotFiles,
   type DiffParams,
 } from './diff.ts';
+import { locateComments } from './anchors.ts';
 import { GitError } from './git.ts';
 import { getPalette } from './highlight.ts';
 import { grepRepo, listPaths, searchDiff } from './search.ts';
@@ -234,6 +237,15 @@ export function createApp(options: AppOptions) {
     const request = snapshotRequestSchema.parse(await c.req.json());
     const body: SnapshotResponse = {
       blobs: await snapshotFiles(params, request.files),
+    };
+    return c.json(body);
+  });
+
+  app.post('/api/anchors', async (c) => {
+    const params = await paramsFrom(c);
+    const request = anchorRequestSchema.parse(await c.req.json());
+    const body: AnchorResponse = {
+      anchors: await locateComments(params, request.comments),
     };
     return c.json(body);
   });
