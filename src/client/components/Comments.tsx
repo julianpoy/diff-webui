@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from 'lucide-react';
+import { FileDiff, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useDiffActions, type ComposerState } from '../diffContext.ts';
 import {
@@ -6,6 +6,7 @@ import {
   type ReviewComment,
   type SnippetLine,
 } from '../state/review.ts';
+import { parseBody, suggestedLines, suggestionBlock } from '../suggestion.ts';
 
 function rangeLabel(
   side: ReviewComment['side'],
@@ -61,6 +62,26 @@ export function Composer({
     actions.setComposer(null);
   };
 
+  const original = suggestedLines(snippet);
+  const canSuggest = composer.side === 'new' && original.length > 0;
+
+  const suggest = () => {
+    const area = areaRef.current;
+    const at = area ? area.selectionEnd : body.length;
+    const before = body.slice(0, at);
+    const after = body.slice(at);
+    const lead = before && !before.endsWith('\n') ? '\n' : '';
+    const block = `${lead}${suggestionBlock(original)}\n`;
+    const next = `${before}${block}${after}`;
+    setBody(next);
+    drafts.set(key, next);
+    const cursor = before.length + block.length;
+    requestAnimationFrame(() => {
+      areaRef.current?.focus({ preventScroll: true });
+      areaRef.current?.setSelectionRange(cursor, cursor);
+    });
+  };
+
   return (
     <div className="composer">
       <div className="composer-label">
@@ -94,6 +115,17 @@ export function Composer({
         }}
       />
       <div className="composer-actions">
+        {canSuggest ? (
+          <button
+            type="button"
+            className="button suggest-button"
+            title="Suggest a change to the selected lines"
+            aria-label="Suggest change"
+            onClick={suggest}
+          >
+            <FileDiff size={16} /> Suggest
+          </button>
+        ) : null}
         <button type="button" className="button" onClick={cancel}>
           Cancel
         </button>
@@ -132,7 +164,19 @@ export function CommentCard({
   const actions = useDiffActions();
   return (
     <article className="comment-card">
-      <p className="comment-body">{comment.body}</p>
+      {parseBody(comment.body).map((part, index) =>
+        part.type === 'text' ? (
+          <p key={index} className="comment-body">
+            {part.text}
+          </p>
+        ) : (
+          <Suggestion
+            key={index}
+            original={suggestedLines(comment.snippet)}
+            lines={part.lines}
+          />
+        ),
+      )}
       <div className="comment-actions">
         <button
           type="button"
@@ -160,6 +204,38 @@ export function CommentCard({
         </button>
       </div>
     </article>
+  );
+}
+
+function Suggestion({
+  original,
+  lines,
+}: {
+  original: string[];
+  lines: string[];
+}) {
+  return (
+    <figure className="suggestion">
+      <figcaption className="suggestion-title">Suggested change</figcaption>
+      <div className="suggestion-lines">
+        {original.map((line, index) => (
+          <div key={`old${index}`} className="suggestion-line del">
+            <span className="marker" aria-hidden="true">
+              -
+            </span>
+            <span className="suggestion-text">{line}</span>
+          </div>
+        ))}
+        {lines.map((line, index) => (
+          <div key={`new${index}`} className="suggestion-line add">
+            <span className="marker" aria-hidden="true">
+              +
+            </span>
+            <span className="suggestion-text">{line}</span>
+          </div>
+        ))}
+      </div>
+    </figure>
   );
 }
 

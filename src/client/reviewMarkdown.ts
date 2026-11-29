@@ -1,4 +1,5 @@
 import type { Review, ReviewComment } from '../shared/reviewState.ts';
+import { fenceFor, parseBody } from './suggestion.ts';
 
 export interface ReviewContext {
   branch: string | null;
@@ -26,15 +27,29 @@ function lineLabel(comment: ReviewComment): string {
     : range;
 }
 
+function languageTag(lang: string | null): string {
+  return lang ? (fenceLanguages[lang] ?? lang) : '';
+}
+
 function fence(snippet: ReviewComment['snippet'], lang: string | null): string {
   const body = snippet.map((line) => `${line.marker}${line.text}`).join('\n');
-  const longestRun = Math.max(
-    2,
-    ...(body.match(/`+/g) ?? []).map((run) => run.length),
-  );
-  const ticks = '`'.repeat(longestRun + 1);
-  const tag = lang ? (fenceLanguages[lang] ?? lang) : '';
+  const ticks = fenceFor(body);
+  const tag = languageTag(lang);
   return `${ticks}diff${tag ? ` ${tag}` : ''}\n${body}\n${ticks}`;
+}
+
+function bodyToMarkdown(comment: ReviewComment, lang: string | null): string {
+  const target =
+    comment.side === 'file' ? 'the whole file' : 'the lines shown above';
+  return parseBody(comment.body)
+    .map((part) => {
+      if (part.type === 'text') return part.text;
+      if (part.lines.length === 0) return `Suggested change: delete ${target}.`;
+      const body = part.lines.join('\n');
+      const ticks = fenceFor(body);
+      return `Suggested change: replace ${target} with exactly this:\n${ticks}${languageTag(lang)}\n${body}\n${ticks}`;
+    })
+    .join('\n\n');
 }
 
 export function reviewToMarkdown(
@@ -66,12 +81,11 @@ export function reviewToMarkdown(
       });
       const section = [`### \`${path}\``];
       for (const comment of sorted) {
+        const lang = context.languages.get(path) ?? null;
         const lines = [`**${lineLabel(comment)}**`];
         if (comment.snippet.length > 0)
-          lines.push(
-            fence(comment.snippet, context.languages.get(path) ?? null),
-          );
-        lines.push(comment.body.trim());
+          lines.push(fence(comment.snippet, lang));
+        lines.push(bodyToMarkdown(comment, lang));
         section.push(lines.join('\n'));
       }
       parts.push(section.join('\n\n'));

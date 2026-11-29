@@ -180,6 +180,35 @@ test('adds a comment on a range and exports the review', async ({ page }) => {
   await expect(markdown).toContainText('Drop the explicit status code.');
 });
 
+test('suggests a change to the selected lines', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'src/server.ts');
+  await section.locator('.ln[data-line="12"][data-side="new"] .gutter').tap();
+  await commentOnSelection(page);
+  await page.getByRole('button', { name: 'Suggest change' }).click();
+  const area = page.locator('.composer textarea');
+  await expect(area).toHaveValue(
+    '```suggestion\n      response.statusCode = 200;\n```\n',
+  );
+  await area.fill(
+    'Simpler:\n```suggestion\n      response.statusCode = 201;\n```',
+  );
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  const card = section.locator('.comment-card');
+  await expect(card.locator('.comment-body')).toHaveText('Simpler:');
+  await expect(card.locator('.suggestion-line.del')).toHaveText(
+    '-      response.statusCode = 200;',
+  );
+  await expect(card.locator('.suggestion-line.add')).toHaveText(
+    '+      response.statusCode = 201;',
+  );
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('button', { name: 'Markdown' }).click();
+  await expect(page.locator('.review-preview')).toContainText(
+    'Suggested change: replace the lines shown above with exactly this:',
+  );
+});
+
 test('reveals hidden context lines', async ({ page }) => {
   await openApp(page);
   const section = fileSection(page, 'src/server.ts');

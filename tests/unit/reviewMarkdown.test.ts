@@ -1,21 +1,27 @@
 import { describe, expect, it } from 'vitest';
+import type { Review } from '../../src/shared/reviewState.ts';
 import {
   defaultInstructions,
   resolveInstructions,
 } from '../../src/client/reviewInstructions.ts';
 import { reviewToMarkdown } from '../../src/client/reviewMarkdown.ts';
+import {
+  parseBody,
+  suggestedLines,
+  suggestionBlock,
+} from '../../src/client/suggestion.ts';
 
-const review = {
+const review: Review = {
   summary: '',
   comments: [
     {
       id: 'one',
       path: 'src/app.ts',
-      side: 'new' as const,
+      side: 'new',
       start: 3,
       end: 3,
       body: 'Rename this.',
-      snippet: [{ marker: '+' as const, text: 'const a = 1;' }],
+      snippet: [{ marker: '+', text: 'const a = 1;' }],
       createdAt: 1,
     },
   ],
@@ -52,5 +58,72 @@ describe('review instructions in the copied review', () => {
   it('leaves the instructions out when they are empty', () => {
     expect(markdown('  ').startsWith('Review of `feat/x`')).toBe(true);
     expect(resolveInstructions('')).toBe('');
+  });
+});
+
+describe('suggested changes', () => {
+  it('splits a comment body into text and suggestions', () => {
+    expect(
+      parseBody('Use a constant.\n```suggestion\nconst b = 2;\n```\nThanks'),
+    ).toEqual([
+      { type: 'text', text: 'Use a constant.' },
+      { type: 'suggestion', lines: ['const b = 2;'] },
+      { type: 'text', text: 'Thanks' },
+    ]);
+    expect(parseBody('```suggestion\nnot closed')).toEqual([
+      { type: 'text', text: '```suggestion\nnot closed' },
+    ]);
+    expect(parseBody('```suggestion\n```')).toEqual([
+      { type: 'suggestion', lines: [] },
+    ]);
+  });
+
+  it('uses a longer fence when the code holds backticks', () => {
+    const block = suggestionBlock(['const s = ```;']);
+    expect(block).toBe('````suggestion\nconst s = ```;\n````');
+    expect(parseBody(block)).toEqual([
+      { type: 'suggestion', lines: ['const s = ```;'] },
+    ]);
+  });
+
+  it('starts a suggestion from the lines that are in the new file', () => {
+    expect(
+      suggestedLines([
+        { marker: '-', text: 'old' },
+        { marker: '+', text: 'new' },
+        { marker: ' ', text: 'same' },
+      ]),
+    ).toEqual(['new', 'same']);
+  });
+
+  it('exports a suggestion as a replacement for the lines', () => {
+    const text = reviewToMarkdown(
+      {
+        summary: '',
+        comments: [
+          {
+            id: 'two',
+            path: 'src/app.ts',
+            side: 'new',
+            start: 3,
+            end: 3,
+            body: 'Use b.\n```suggestion\nconst b = 1;\n```',
+            snippet: [{ marker: '+', text: 'const a = 1;' }],
+            createdAt: 1,
+          },
+        ],
+      },
+      {
+        branch: 'feat/x',
+        worktreeName: 'app',
+        comparison: 'All uncommitted changes',
+        languages: new Map([['src/app.ts', 'typescript']]),
+        instructions: '',
+      },
+    );
+    expect(text).toContain(
+      'Use b.\n\nSuggested change: replace the lines shown above with exactly this:\n```ts\nconst b = 1;\n```',
+    );
+    expect(text).not.toContain('```suggestion');
   });
 });
