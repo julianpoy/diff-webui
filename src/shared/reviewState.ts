@@ -33,6 +33,7 @@ export type Viewed = z.infer<typeof viewedSchema>;
 export const reviewStateSchema = z.object({
   reviews: z.record(z.string(), reviewSchema).catch({}),
   viewed: z.record(z.string(), viewedSchema).catch({}),
+  instructions: z.string().nullable().catch(null),
 });
 export type ReviewState = z.infer<typeof reviewStateSchema>;
 
@@ -68,17 +69,26 @@ export const reviewOpSchema = z.discriminatedUnion('type', [
       .array(z.tuple([z.string().max(4096), z.string().max(100).nullable()]))
       .max(20000),
   }),
+  z.object({
+    type: z.literal('setInstructions'),
+    instructions: z.string().max(100000).nullable(),
+  }),
 ]);
 export type ReviewOp = z.infer<typeof reviewOpSchema>;
 
 export const emptyReview: Review = { comments: [], summary: '' };
 export const emptyViewed: Viewed = {};
-export const emptyState: ReviewState = { reviews: {}, viewed: {} };
+export const emptyState: ReviewState = {
+  reviews: {},
+  viewed: {},
+  instructions: null,
+};
 
 export function isEmptyState(state: ReviewState): boolean {
   return (
     Object.keys(state.reviews).length === 0 &&
-    Object.keys(state.viewed).length === 0
+    Object.keys(state.viewed).length === 0 &&
+    state.instructions === null
   );
 }
 
@@ -136,6 +146,10 @@ export function applyOp(state: ReviewState, op: ReviewOp): ReviewState {
       return withReview(state, op.scope, (review) =>
         review.comments.length === 0 && !review.summary ? review : emptyReview,
       );
+    case 'setInstructions':
+      return state.instructions === op.instructions
+        ? state
+        : { ...state, instructions: op.instructions };
     case 'setViewed': {
       const current = state.viewed[op.scope] ?? emptyViewed;
       const next = { ...current };
@@ -172,5 +186,7 @@ export function opsFromState(state: ReviewState): ReviewOp[] {
     const entries = Object.entries(viewed);
     if (entries.length > 0) ops.push({ type: 'setViewed', scope, entries });
   }
+  if (state.instructions !== null)
+    ops.push({ type: 'setInstructions', instructions: state.instructions });
   return ops;
 }

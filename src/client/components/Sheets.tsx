@@ -11,14 +11,59 @@ import {
 import { useMemo, useState, type ReactNode } from 'react';
 import { copyText } from '../clipboard.ts';
 import {
+  defaultInstructions,
+  resolveInstructions,
+} from '../reviewInstructions.ts';
+import {
   clearReview,
+  setInstructions,
   setSummary,
+  useInstructions,
   type Review,
   type ReviewComment,
 } from '../state/review.ts';
 import { updateSettings, useSettings } from '../state/settings.ts';
 import { Sheet } from './Sheet.tsx';
 import { toast } from './Toasts.tsx';
+
+function InstructionsSetting() {
+  const stored = useInstructions();
+  const value = resolveInstructions(stored);
+  return (
+    <div className="setting setting-block">
+      <label className="setting-label" htmlFor="review-instructions">
+        Review instructions
+        <span className="setting-hint">
+          Added to the top of every copied review. Leave it empty to leave the
+          instructions out.
+        </span>
+      </label>
+      <textarea
+        id="review-instructions"
+        className="instructions-field"
+        value={value}
+        rows={10}
+        onChange={(event) =>
+          setInstructions(
+            event.target.value === defaultInstructions
+              ? null
+              : event.target.value,
+          )
+        }
+      />
+      <div className="setting-actions">
+        <button
+          type="button"
+          className="button"
+          disabled={stored === null}
+          onClick={() => setInstructions(null)}
+        >
+          Reset to default
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function SettingsSheet({
   open,
@@ -161,6 +206,7 @@ export function SettingsSheet({
             }
           />
         </label>
+        <InstructionsSetting />
         <div className="setting shortcuts">
           <span className="setting-label">
             Keyboard shortcuts (Cmd works in place of Ctrl on a Mac)

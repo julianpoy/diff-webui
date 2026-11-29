@@ -185,3 +185,33 @@ describe('stateFileFor', () => {
     expect(await stateFileFor(paths.worktree)).toBe(main);
   });
 });
+
+describe('review instructions', () => {
+  it('stores custom instructions and goes back to the default', () => {
+    const custom = applyOp(emptyState, {
+      type: 'setInstructions',
+      instructions: 'Be brief.',
+    });
+    expect(custom.instructions).toBe('Be brief.');
+    expect(
+      applyOp(custom, { type: 'setInstructions', instructions: 'Be brief.' }),
+    ).toBe(custom);
+    expect(
+      applyOp(custom, { type: 'setInstructions', instructions: null })
+        .instructions,
+    ).toBeNull();
+    expect(opsFromState(custom).reduce(applyOp, emptyState)).toEqual(custom);
+  });
+
+  it('reads older state files without instructions', async () => {
+    const path = tempFile();
+    writeFileSync(
+      path,
+      JSON.stringify({ version: 3, state: { reviews: {}, viewed: {} } }),
+    );
+    expect(await new StateStore(path).read()).toEqual({
+      version: 3,
+      state: emptyState,
+    });
+  });
+});

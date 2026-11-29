@@ -8,7 +8,12 @@ import {
 import { z } from 'zod';
 import { urls } from '../../playwright.config.ts';
 import { reviewStateSchema } from '../../src/shared/reviewState.ts';
-import { commentOnSelection, fileSection, openApp } from './helpers.ts';
+import {
+  commentOnSelection,
+  fileSection,
+  openApp,
+  openSettings,
+} from './helpers.ts';
 
 test.use({ baseURL: urls.persist });
 
@@ -134,5 +139,28 @@ test('syncs comments and viewed marks between devices', async ({
       hasText: 'Seen on the other device.',
     }),
   ).toHaveCount(0, { timeout: 15000 });
+  await other.context().close();
+});
+
+test('shares the review instructions between devices', async ({
+  page,
+  browser,
+}) => {
+  await openApp(page);
+  await openSettings(page);
+  await page.getByLabel(/Review instructions/).fill('Shared instructions.');
+  await expect
+    .poll(async () => (await savedState(page)).state.instructions)
+    .toBe('Shared instructions.');
+  const other = await newDevice(browser);
+  await openApp(other);
+  await openSettings(other);
+  await expect(other.getByLabel(/Review instructions/)).toHaveValue(
+    'Shared instructions.',
+  );
+  await other.getByRole('button', { name: 'Reset to default' }).click();
+  await expect
+    .poll(async () => (await savedState(page)).state.instructions)
+    .toBeNull();
   await other.context().close();
 });

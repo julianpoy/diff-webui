@@ -1,10 +1,11 @@
-import type { Review, ReviewComment } from './state/review.ts';
+import type { Review, ReviewComment } from '../shared/reviewState.ts';
 
 export interface ReviewContext {
   branch: string | null;
   worktreeName: string;
   comparison: string;
   languages: Map<string, string | null>;
+  instructions: string;
 }
 
 const fenceLanguages: Record<string, string> = {
@@ -44,6 +45,8 @@ export function reviewToMarkdown(
     ? `\`${context.branch}\``
     : `the \`${context.worktreeName}\` worktree`;
   const parts: string[] = [];
+  const instructions = context.instructions.trim();
+  if (instructions) parts.push(instructions, '---');
   parts.push(`Review of ${where} (${context.comparison}).`);
   const summary = review.summary.trim();
   if (summary) parts.push(summary);

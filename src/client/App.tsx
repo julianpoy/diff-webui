@@ -75,6 +75,7 @@ import {
   type FindState,
   type RemoteHits,
 } from './find.ts';
+import { resolveInstructions } from './reviewInstructions.ts';
 import { reviewToMarkdown } from './reviewMarkdown.ts';
 import {
   nextSelection,
@@ -95,6 +96,7 @@ import {
   noticeStateVersion,
   setViewed,
   startSync,
+  useInstructions,
   updateComment,
   useReview,
   useViewed,
@@ -1670,9 +1672,11 @@ export function App() {
     document.title = meta ? `${branchTitle} · ${meta.repoName}` : 'Diff';
   }, [branchTitle, meta]);
 
+  const storedInstructions = useInstructions();
   const markdown = useMemo(
     () =>
       reviewToMarkdown(review, {
+        instructions: resolveInstructions(storedInstructions),
         branch: worktree?.branch ?? null,
         worktreeName: worktree?.name ?? '',
         comparison,
@@ -1684,7 +1688,7 @@ export function App() {
           ]),
         ]),
       }),
-    [review, worktree, comparison, files, extraLangs],
+    [review, worktree, comparison, files, extraLangs, storedInstructions],
   );
 
   const allowStaging = meta?.allowStaging ?? false;

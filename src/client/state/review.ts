@@ -31,6 +31,7 @@ export {
 const reviewPrefix = 'diff-webui:review:';
 const viewedPrefix = 'diff-webui:viewed:';
 const cacheKey = 'diff-webui:state-cache';
+const instructionsKey = 'diff-webui:instructions';
 
 type Mode = 'local' | 'connecting' | 'server';
 
@@ -39,7 +40,12 @@ function legacyKeys(): string[] {
   try {
     for (let index = 0; index < window.localStorage.length; index++) {
       const key = window.localStorage.key(index);
-      if (key && (key.startsWith(reviewPrefix) || key.startsWith(viewedPrefix)))
+      if (
+        key &&
+        (key.startsWith(reviewPrefix) ||
+          key.startsWith(viewedPrefix) ||
+          key === instructionsKey)
+      )
         keys.push(key);
     }
   } catch {
@@ -52,6 +58,7 @@ function readLegacy(): ReviewState {
   const reviews: ReviewState['reviews'] = {};
   const viewed: ReviewState['viewed'] = {};
   for (const key of legacyKeys()) {
+    if (key === instructionsKey) continue;
     if (key.startsWith(reviewPrefix)) {
       const parsed = reviewSchema.safeParse(readStorage(key));
       if (
@@ -65,7 +72,12 @@ function readLegacy(): ReviewState {
         viewed[key.slice(viewedPrefix.length)] = parsed.data;
     }
   }
-  return { reviews, viewed };
+  const stored = readStorage(instructionsKey);
+  return {
+    reviews,
+    viewed,
+    instructions: typeof stored === 'string' ? stored : null,
+  };
 }
 
 function removeLegacy() {
@@ -77,7 +89,15 @@ function removeLegacy() {
 }
 
 function writeLegacyScope(state: ReviewState, op: ReviewOp) {
-  if (op.type === 'setViewed')
+  if (op.type === 'setInstructions') {
+    if (state.instructions === null)
+      try {
+        window.localStorage.removeItem(instructionsKey);
+      } catch {
+        return;
+      }
+    else writeStorage(instructionsKey, state.instructions);
+  } else if (op.type === 'setViewed')
     writeStorage(`${viewedPrefix}${op.scope}`, state.viewed[op.scope] ?? {});
   else
     writeStorage(
@@ -251,4 +271,12 @@ export function clearReview(scope: string) {
 
 export function commentAnchor(side: CommentSide, line: number): string {
   return `${side}:${line}`;
+}
+
+export function useInstructions(): string | null {
+  return useSyncExternalStore(store.subscribe, () => store.get().instructions);
+}
+
+export function setInstructions(instructions: string | null) {
+  dispatch({ type: 'setInstructions', instructions });
 }

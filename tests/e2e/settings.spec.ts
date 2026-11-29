@@ -125,3 +125,40 @@ test('reloads changes on its own when automatic refresh is on', async ({
     rmSync(live, { force: true });
   }
 });
+
+test('edits the review instructions added to the copied review', async ({
+  page,
+}) => {
+  await openApp(page);
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('button', { name: 'Markdown' }).click();
+  const preview = page.locator('.review-preview');
+  await expect(preview).toContainText(
+    'These instructions come from diff-webui',
+  );
+  await expect(preview).toContainText('CLAUDE.md/AGENTS.md');
+  await closeSheet(page);
+  await openSettings(page);
+  const field = page.getByLabel(/Review instructions/);
+  await expect(field).toHaveValue(/^These instructions come from diff-webui/);
+  const reset = page.getByRole('button', { name: 'Reset to default' });
+  await expect(reset).toBeDisabled();
+  await field.fill('Answer in one line.');
+  await expect(reset).toBeEnabled();
+  await closeSheet(page);
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('button', { name: 'Markdown' }).click();
+  await expect(preview).toHaveText(/^Answer in one line\.\s+---\s+Review of/);
+  await closeSheet(page);
+  await openSettings(page);
+  await field.fill('');
+  await closeSheet(page);
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await page.getByRole('button', { name: 'Markdown' }).click();
+  await expect(preview).toHaveText(/^Review of/);
+  await closeSheet(page);
+  await openSettings(page);
+  await reset.click();
+  await expect(field).toHaveValue(/^These instructions come from diff-webui/);
+  await expect(reset).toBeDisabled();
+});
