@@ -1382,21 +1382,39 @@ pre {
   }
 }
 
+.line-add {
+  position: absolute;
+  top: 0;
+  right: -22px;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: calc(var(--code-size) * var(--code-line));
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+}
+
+.ln:has(.line-add) .gutter {
+  z-index: 3;
+}
+
 @media (hover: hover) {
-  .ln:has(.gutter:hover) > .marker::after {
-    content: '+';
-    position: absolute;
-    top: 50%;
-    left: 1px;
-    width: 18px;
-    height: 18px;
-    border-radius: 4px;
-    background: var(--accent);
-    color: var(--accent-fg);
-    font-weight: 700;
-    line-height: 18px;
-    text-align: center;
-    transform: translateY(-50%);
+  .line-add:hover {
+    filter: brightness(1.1);
+  }
+}
+
+@media (pointer: coarse) {
+  .line-add {
+    right: -38px;
+    width: 34px;
   }
 }
 

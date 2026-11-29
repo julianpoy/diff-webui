@@ -1,5 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
-import { fileSection, moreMenu, openApp, openDrawer } from './helpers.ts';
+import {
+  commentOnSelection,
+  fileSection,
+  moreMenu,
+  openApp,
+  openDrawer,
+} from './helpers.ts';
 
 async function openFind(page: Page, query: string) {
   await page.getByRole('button', { name: 'Find in diff' }).click();
@@ -235,8 +241,9 @@ test('comments on a file outside the diff', async ({ page }) => {
   await openApp(page);
   await openOtherFile(page, 'format', 'format.ts');
   const viewer = page.locator('.viewer');
-  await viewer.locator('.ln[data-line="2"] .gutter').click();
-  await viewer.locator('.ln[data-line="3"] .gutter').click();
+  await viewer.locator('.ln[data-line="2"] .gutter').tap();
+  await viewer.locator('.ln[data-line="3"] .gutter').tap();
+  await commentOnSelection(page);
   await expect(viewer.locator('.composer-label')).toContainText(
     'Comment on lines 2 to 3',
   );

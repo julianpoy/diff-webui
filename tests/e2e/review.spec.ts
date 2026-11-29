@@ -2,6 +2,7 @@ import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import {
+  commentOnSelection,
   fileSection,
   headerOffset,
   longPath,
@@ -132,11 +133,35 @@ test('switches worktrees from the dropdown', async ({ page }) => {
   await expect(page).toHaveURL(/demo-app-feature/);
 });
 
+test('selects lines with taps before commenting', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'src/server.ts');
+  const line = (number: number) =>
+    section.locator(`.ln[data-line="${number}"][data-side="new"] .gutter`);
+  await line(12).tap();
+  await expect(section.locator('.ln-selected')).toHaveCount(1);
+  await expect(page.locator('.composer')).toHaveCount(0);
+  await line(14).tap();
+  await expect(section.locator('.ln-selected')).toHaveCount(3);
+  await line(13).tap();
+  await expect(section.locator('.ln-selected')).toHaveCount(1);
+  await line(13).tap();
+  await expect(section.locator('.ln-selected')).toHaveCount(0);
+  await line(12).tap();
+  await commentOnSelection(page);
+  await line(14).tap();
+  await expect(page.locator('.composer-label')).toContainText('lines 12 to 14');
+  await expect(page.locator('.composer-hint:visible')).toHaveText(
+    'Tap another line number to change the range.',
+  );
+});
+
 test('adds a comment on a range and exports the review', async ({ page }) => {
   await openApp(page);
   const section = fileSection(page, 'src/server.ts');
-  await section.locator('.ln-add .gutter').first().click();
-  await section.locator('.ln[data-line="14"][data-side="new"] .gutter').click();
+  await section.locator('.ln-add .gutter').first().tap();
+  await section.locator('.ln[data-line="14"][data-side="new"] .gutter').tap();
+  await commentOnSelection(page);
   await expect(page.locator('.composer-label')).toContainText('lines 12 to 14');
   await page
     .locator('.composer textarea')

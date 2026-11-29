@@ -19,13 +19,15 @@ import { api } from '../api.ts';
 import { lineMarks, useFind } from '../find.ts';
 import { computeGaps, type Gap } from '../gaps.ts';
 import { useDiffActions } from '../diffContext.ts';
-import { lineOf, useLineDrag, type LineSide } from '../lineDrag.ts';
+import { lineOf, useLineDrag } from '../lineDrag.ts';
+import { selectionFor } from '../lineSelection.ts';
 import {
   commentAnchor,
   type CommentSide,
   type ReviewComment,
   type SnippetLine,
 } from '../state/review.ts';
+import { AddButton, canHover } from './AddButton.tsx';
 import { Code } from './Code.tsx';
 import { CommentThread } from './Comments.tsx';
 import { toast } from './Toasts.tsx';
@@ -86,6 +88,7 @@ interface LineViewProps {
   numberSide: 'old' | 'new' | 'auto';
   marks: Range[] | null;
   current: number;
+  selectionEnd: boolean;
 }
 
 const LineView = memo(function LineView({
@@ -96,8 +99,14 @@ const LineView = memo(function LineView({
   numberSide,
   marks,
   current,
+  selectionEnd,
 }: LineViewProps) {
   const anchor = rowSide(row);
+  const [hover, setHover] = useState(false);
+  const add =
+    anchor && (selectionEnd || hover) ? (
+      <AddButton selection={selectionEnd} />
+    ) : null;
   const kindClass =
     row.kind === 'add' ? 'ln-add' : row.kind === 'del' ? 'ln-del' : 'ln-ctx';
   return (
@@ -105,6 +114,8 @@ const LineView = memo(function LineView({
       className={`ln ${kindClass}${row.expanded ? ' ln-expanded' : ''}${selected ? ' ln-selected' : ''}`}
       data-side={anchor?.side}
       data-line={anchor?.line}
+      onMouseEnter={canHover ? () => setHover(true) : undefined}
+      onMouseLeave={canHover ? () => setHover(false) : undefined}
     >
       {showBoth ? (
         <>
@@ -116,6 +127,7 @@ const LineView = memo(function LineView({
           </span>
           <span className="gutter" data-gutter="">
             {row.newNo ?? ''}
+            {add}
           </span>
         </>
       ) : (
@@ -126,6 +138,7 @@ const LineView = memo(function LineView({
           {numberSide === 'old' || (numberSide === 'auto' && row.kind === 'del')
             ? row.oldNo
             : row.newNo}
+          {add}
         </span>
       )}
       <span className="marker" aria-hidden="true">
@@ -543,60 +556,42 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
     return snippet;
   };
 
-  const selectLine = (side: LineSide, line: number) => {
-    const current = actions.composer;
-    if (
-      current &&
-      current.origin === 'diff' &&
-      current.path === file.path &&
-      current.side === side &&
-      !current.editingId
-    ) {
-      if (line === current.start && line === current.end) return;
-      actions.setComposer({
-        ...current,
-        start: Math.min(current.start, line),
-        end: Math.max(current.end, line),
+  const drag = useLineDrag((side, start, end, dragged, detail) => {
+    if (dragged) {
+      actions.selectRange({
+        path: file.path,
+        side,
+        start,
+        end,
+        anchor: detail.anchor,
+        origin: 'diff',
       });
       return;
     }
-    actions.setComposer({
-      path: file.path,
-      side,
-      start: line,
-      end: line,
-      editingId: null,
-      initialBody: '',
-      origin: 'diff',
-    });
-  };
-
-  const drag = useLineDrag((side, start, end, dragged) => {
-    if (!dragged) {
-      selectLine(side, start);
-      return;
-    }
-    actions.setComposer({
-      path: file.path,
-      side,
-      start,
-      end,
-      editingId: null,
-      initialBody: '',
-      origin: 'diff',
-    });
+    actions.pickLine(
+      { path: file.path, side, line: start, origin: 'diff' },
+      detail.shift ? 'extend' : 'single',
+    );
   });
 
   const onBodyClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (drag.takeClick()) return;
     const target = event.target;
     if (!(target instanceof Element)) return;
+    const add = target.closest('[data-line-add]');
+    const addPoint = add ? lineOf(add) : null;
+    if (addPoint) {
+      actions.openComment({ path: file.path, ...addPoint, origin: 'diff' });
+      return;
+    }
+    if (drag.takeClick()) return;
     const gutter = target.closest('[data-gutter]');
     const point = gutter ? lineOf(gutter) : null;
-    if (point) selectLine(point.side, point.line);
+    if (point)
+      actions.pickLine({ path: file.path, ...point, origin: 'diff' }, 'tap');
   };
 
-  const highlight = drag.span ?? composer;
+  const selection = selectionFor(actions.selection, file.path, 'diff');
+  const highlight = drag.span ?? composer ?? selection;
 
   const maxLine = Math.max(
     1,
@@ -679,6 +674,15 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
                     ? currentHit.start
                     : -1
                 }
+                selectionEnd={Boolean(
+                  !drag.span &&
+                  !composer &&
+                  selection &&
+                  anchor &&
+                  (position !== 'left' || anchor.side === 'old') &&
+                  anchor.side === selection.side &&
+                  anchor.line === selection.end,
+                )}
                 numberSide={
                   position === 'left'
                     ? 'old'

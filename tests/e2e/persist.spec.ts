@@ -8,7 +8,7 @@ import {
 import { z } from 'zod';
 import { urls } from '../../playwright.config.ts';
 import { reviewStateSchema } from '../../src/shared/reviewState.ts';
-import { fileSection, openApp } from './helpers.ts';
+import { commentOnSelection, fileSection, openApp } from './helpers.ts';
 
 test.use({ baseURL: urls.persist });
 
@@ -35,7 +35,8 @@ async function comment(page: Page, line: number, body: string) {
   const section = fileSection(page, 'src/server.ts');
   await section
     .locator(`.ln[data-side="new"][data-line="${line}"] .gutter`)
-    .click();
+    .tap();
+  await commentOnSelection(page);
   await page.locator('.composer textarea').fill(body);
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
   await expect(

@@ -68,10 +68,10 @@ export function Composer({
         {composer.side !== 'file' && !composer.editingId ? (
           <>
             <span className="composer-hint hint-touch">
-              Tap another line number to select a range.
+              Tap another line number to change the range.
             </span>
             <span className="composer-hint hint-pointer">
-              Drag over line numbers or click another one to select a range.
+              Shift+click or drag line numbers to change the range.
             </span>
           </>
         ) : null}

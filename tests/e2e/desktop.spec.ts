@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
   closeSheet,
+  commentOnSelection,
   expectStickyFilter,
   fileSection,
   openApp,
@@ -52,6 +53,7 @@ test('shows a split view side by side', async ({ page }) => {
   await expect(changed.locator('.ln-add')).toContainText('retries: 5');
   await expect(server.locator('.split-row .ln-empty').first()).toBeVisible();
   await changed.locator('.ln-del .gutter').click();
+  await commentOnSelection(page);
   await expect(page.locator('.composer-label')).toContainText(
     'Comment on removed line 28',
   );
@@ -83,11 +85,14 @@ test('selects a range by dragging down the line numbers', async ({ page }) => {
   await expect(section.locator('.ln-selected')).toHaveCount(3);
   await expect(page.locator('.composer')).toHaveCount(0);
   await page.mouse.up();
+  await expect(section.locator('.ln-selected')).toHaveCount(3);
+  await expect(page.locator('.composer')).toHaveCount(0);
+  await commentOnSelection(page);
   await expect(page.locator('.composer-label')).toContainText(
     'Comment on lines 12 to 14',
   );
   await expect(page.locator('.composer-hint:visible')).toHaveText(
-    'Drag over line numbers or click another one to select a range.',
+    'Shift+click or drag line numbers to change the range.',
   );
   expect(await page.evaluate(() => getSelection()?.toString() ?? '')).toBe('');
   await page.locator('.composer textarea').fill('Check these lines.');
@@ -110,6 +115,7 @@ test('selects a range by dragging up into the code', async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(end.x + 200, end.y, { steps: 8 });
   await page.mouse.up();
+  await commentOnSelection(page);
   await expect(page.locator('.composer-label')).toContainText(
     'Comment on lines 12 to 14',
   );
@@ -127,19 +133,66 @@ test('keeps a drag on the side where it started', async ({ page }) => {
     newLine(section, 14).last(),
   );
   await page.mouse.up();
+  await commentOnSelection(page);
   await expect(page.locator('.composer-label')).toHaveText(
     new RegExp(`^Comment on removed line ${line}`),
   );
   await expect(section.locator('.ln-selected')).toHaveCount(1);
 });
 
-test('still selects a range with two clicks', async ({ page }) => {
+test('selects lines with click and shift click', async ({ page }) => {
   await openApp(page);
   const section = fileSection(page, 'src/server.ts');
   await newLine(section, 12).last().click();
-  await newLine(section, 14).last().click();
+  await expect(section.locator('.ln-selected')).toHaveCount(1);
+  await expect(page.locator('.composer')).toHaveCount(0);
+  await newLine(section, 14)
+    .last()
+    .click({ modifiers: ['Shift'] });
+  await expect(section.locator('.ln-selected')).toHaveCount(3);
+  await newLine(section, 13).last().click();
+  await expect(section.locator('.ln-selected')).toHaveCount(1);
+  await newLine(section, 12)
+    .last()
+    .click({ modifiers: ['Shift'] });
+  await expect(section.locator('.ln-selected')).toHaveCount(2);
+  expect(await page.evaluate(() => getSelection()?.toString() ?? '')).toBe('');
+  await commentOnSelection(page);
   await expect(page.locator('.composer-label')).toContainText(
-    'Comment on lines 12 to 14',
+    'Comment on lines 12 to 13',
+  );
+  await newLine(section, 14)
+    .last()
+    .click({ modifiers: ['Shift'] });
+  await expect(page.locator('.composer-label')).toContainText(
+    'Comment on lines 13 to 14',
+  );
+});
+
+test('clears a selection with escape or a second click', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'src/server.ts');
+  await newLine(section, 12).last().click();
+  await expect(section.locator('.ln-selected')).toHaveCount(1);
+  await newLine(section, 12).last().click();
+  await expect(section.locator('.ln-selected')).toHaveCount(0);
+  await newLine(section, 12).last().click();
+  await page.keyboard.press('Escape');
+  await expect(section.locator('.ln-selected')).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Comment on selected lines' }),
+  ).toHaveCount(0);
+});
+
+test('comments on one line from the hover button', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'src/server.ts');
+  const row = section.locator('.ln[data-side="new"][data-line="13"]');
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
+  await row.getByRole('button', { name: 'Comment on this line' }).click();
+  await expect(page.locator('.composer-label')).toContainText(
+    'Comment on line 13',
   );
 });
 
@@ -172,6 +225,7 @@ test('scrolls while a drag is held at the bottom edge', async ({ page }) => {
     .poll(() => page.evaluate(() => window.scrollY))
     .toBeGreaterThan(before + 600);
   await page.mouse.up();
+  await commentOnSelection(page);
   const label = (await page.locator('.composer-label').textContent()) ?? '';
   const match = /lines 1 to (\d+)/.exec(label);
   expect(Number(match?.[1] ?? 0)).toBeGreaterThan(40);
@@ -198,6 +252,7 @@ test('scrolls up while a drag is held under the file header', async ({
     .poll(() => page.evaluate(() => window.scrollY))
     .toBeLessThan(before - 600);
   await page.mouse.up();
+  await commentOnSelection(page);
   const label = (await page.locator('.composer-label').textContent()) ?? '';
   const match = /lines (\d+) to 300/.exec(label);
   expect(Number(match?.[1] ?? 300)).toBeLessThan(260);
@@ -211,6 +266,7 @@ test('drags in the split view', async ({ page }) => {
   const section = fileSection(page, 'src/server.ts');
   await drag(page, newLine(section, 12), newLine(section, 14).last());
   await page.mouse.up();
+  await commentOnSelection(page);
   await expect(page.locator('.composer-label')).toContainText(
     'Comment on lines 12 to 14',
   );
@@ -364,6 +420,7 @@ test('drags line numbers in the file viewer', async ({ page }) => {
     viewer.locator('.ln[data-line="3"] .gutter'),
   );
   await page.mouse.up();
+  await commentOnSelection(page);
   await expect(viewer.locator('.composer-label')).toContainText(
     'Comment on lines 1 to 3',
   );

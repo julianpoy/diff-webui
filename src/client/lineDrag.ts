@@ -8,9 +8,9 @@ import {
   type RefObject,
 } from 'react';
 import { topOffset } from './scrollAnchor.ts';
-import type { CommentSide } from './state/review.ts';
+import type { LineSide } from './lineSelection.ts';
 
-export type LineSide = Exclude<CommentSide, 'file'>;
+export type { LineSide };
 
 export interface LinePoint {
   side: LineSide;
@@ -72,6 +72,7 @@ export function useLineDrag(
     start: number,
     end: number,
     dragged: boolean,
+    detail: { anchor: number; shift: boolean },
   ) => void,
   scrollerRef?: RefObject<HTMLElement | null>,
 ) {
@@ -90,18 +91,22 @@ export function useLineDrag(
     skipClick.current = false;
     if (event.pointerType === 'touch' || event.button !== 0) return;
     if (!(event.target instanceof Element)) return;
+    if (event.target.closest('[data-line-add]')) return;
     const gutter = event.target.closest('[data-gutter]');
     const origin = gutter ? lineOf(gutter) : null;
     if (!gutter || !origin) return;
     stop.current?.();
 
     const root = event.currentTarget;
+    const shift = event.shiftKey;
     const scroller = scrollerRef?.current ?? null;
     const target: HTMLElement | Window = scroller ?? window;
     const pointerId = event.pointerId;
     const box = gutter.getBoundingClientRect();
     const x = box.left + box.width / 2;
     let pointerY = event.clientY;
+    const startY = event.clientY;
+    let travelled = false;
     let current = origin.line;
     let moved = false;
     let frame = 0;
@@ -130,7 +135,7 @@ export function useLineDrag(
     const tick = (now: number) => {
       const elapsed = Math.min(maxStep, Math.max(0, now - last));
       last = now;
-      const speed = edgeSpeed(pointerY, bounds(root, scroller));
+      const speed = travelled ? edgeSpeed(pointerY, bounds(root, scroller)) : 0;
       carry = speed === 0 ? 0 : carry + (speed * elapsed) / 1000;
       const step = Math.trunc(carry);
       if (step !== 0) {
@@ -144,6 +149,7 @@ export function useLineDrag(
     const onMove = (next: globalThis.PointerEvent) => {
       if (next.pointerId !== pointerId) return;
       pointerY = next.clientY;
+      if (Math.abs(pointerY - startY) > 4) travelled = true;
       update();
     };
 
@@ -157,6 +163,7 @@ export function useLineDrag(
           Math.min(origin.line, current),
           Math.max(origin.line, current),
           moved,
+          { anchor: origin.line, shift },
         );
     };
 

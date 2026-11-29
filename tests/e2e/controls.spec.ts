@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  commentOnSelection,
   expectStickyFilter,
   fileSection,
   headerOffset,
@@ -100,7 +101,8 @@ test('comments on a whole file, then edits and deletes it', async ({
 test('drops a comment draft on cancel', async ({ page }) => {
   await openApp(page);
   const section = fileSection(page, 'src/server.ts');
-  await section.locator('.ln-add .gutter').first().click();
+  await section.locator('.ln-add .gutter').first().tap();
+  await commentOnSelection(page);
   await page.locator('.composer textarea').fill('Never mind.');
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.locator('.composer')).toHaveCount(0);
@@ -113,7 +115,8 @@ test('writes a summary, jumps to a comment and clears the review', async ({
 }) => {
   await openApp(page);
   const section = fileSection(page, 'app/models.py');
-  await section.locator('.ln-add .gutter').last().click();
+  await section.locator('.ln-add .gutter').last().tap();
+  await commentOnSelection(page);
   await page.locator('.composer textarea').fill('Check this line.');
   await page.getByRole('button', { name: 'Comment', exact: true }).click();
   await page.evaluate(() => window.scrollTo(0, 0));

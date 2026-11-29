@@ -82,7 +82,7 @@ The server has no auth of its own. Without `--allow-staging` it only runs read-o
   - With Commits on, the drawer lists the branch commits with their titles. Tap one commit to show only that commit, or tap a second one to show the range between them. Uncommitted changes can only be added when the range ends at the latest commit.
   - Untracked files can be added to any selection.
   - Hide whitespace changes is a toggle.
-- Tap a line number to comment. Tap a second line number to comment on a range. The review sheet shows all comments and a summary field. **Copy review** (or Share) gives markdown with file paths, line numbers, the code and your notes.
+- Comment like on GitHub: click a line number to select it, Shift+click or drag to select a range, then click the blue **+** to write the comment. On desktop the **+** also shows on the line under the mouse. On phones, tap a line number to select it, tap another to extend the range, and tap the **+**. Escape clears the selection. The review sheet shows all comments and a summary field. **Copy review** (or Share) gives markdown with file paths, line numbers, the code and your notes.
 - Expand hidden context above, below and between hunks.
 - Large and generated files (lock files, minified files, `linguist-generated`) are collapsed until you tap **Load diff**.
 - Before and after previews for changed images.

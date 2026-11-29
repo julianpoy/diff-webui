@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 import type { DiffFile, PaletteEntry } from '../shared/schema.ts';
 import type { ViewParams } from './api.ts';
+import type { LineSelection, LineTarget, PickMode } from './lineSelection.ts';
 import type { CommentSide, SnippetLine } from './state/review.ts';
 
 export interface ComposerState {
@@ -20,6 +21,11 @@ export interface DiffActions {
   hunkStaging: 'stage' | 'unstage' | null;
   composer: ComposerState | null;
   setComposer: (next: ComposerState | null) => void;
+  selection: LineSelection | null;
+  pickLine: (target: LineTarget, mode: PickMode) => void;
+  selectRange: (range: LineSelection) => void;
+  openComment: (target: LineTarget) => void;
+  clearSelection: () => void;
   saveComposer: (body: string, snippet: SnippetLine[]) => void;
   mergePalette: (palette: PaletteEntry[]) => void;
   loadFile: (file: DiffFile) => Promise<void>;

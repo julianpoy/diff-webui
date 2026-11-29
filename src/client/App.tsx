@@ -74,6 +74,13 @@ import {
   type RemoteHits,
 } from './find.ts';
 import { reviewToMarkdown } from './reviewMarkdown.ts';
+import {
+  nextSelection,
+  selectionCovers,
+  type LineSelection,
+  type LineTarget,
+  type PickMode,
+} from './lineSelection.ts';
 import { lockScroll } from './scrollLock.ts';
 import {
   captureAnchor,
@@ -264,6 +271,11 @@ export function App() {
   );
   const [branches, setBranches] = useState<BranchesResponse | null>(null);
   const [composer, setComposer] = useState<ComposerState | null>(null);
+  const [selection, setSelection] = useState<LineSelection | null>(null);
+  const composerRef = useRef(composer);
+  composerRef.current = composer;
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
   const [currentPath, setCurrentPath] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
@@ -442,6 +454,7 @@ export function App() {
   useEffect(() => {
     if (!viewRef.current.worktree) return;
     setComposer(null);
+    setSelection(null);
     setDiffError(null);
     void loadDiff(viewRef.current, false);
   }, [key, loadDiff]);
@@ -865,9 +878,61 @@ export function App() {
         });
       }
       setComposer(null);
+      setSelection(null);
     },
     [composer, reviewScope],
   );
+
+  const applySelection = useCallback((next: LineSelection | null) => {
+    setSelection(next);
+    const open = composerRef.current;
+    if (
+      next &&
+      open &&
+      !open.editingId &&
+      open.origin === next.origin &&
+      open.path === next.path &&
+      open.side === next.side
+    )
+      setComposer({ ...open, start: next.start, end: next.end });
+  }, []);
+
+  const pickLine = useCallback(
+    (target: LineTarget, mode: PickMode) =>
+      applySelection(nextSelection(selectionRef.current, target, mode)),
+    [applySelection],
+  );
+
+  const openComment = useCallback((target: LineTarget) => {
+    const current = selectionRef.current;
+    const range = selectionCovers(current, target)
+      ? current
+      : {
+          path: target.path,
+          side: target.side,
+          start: target.line,
+          end: target.line,
+          anchor: target.line,
+          origin: target.origin,
+        };
+    setSelection(range);
+    setComposer({
+      path: range.path,
+      side: range.side,
+      start: range.start,
+      end: range.end,
+      editingId: null,
+      initialBody: '',
+      origin: range.origin,
+    });
+  }, []);
+
+  const clearSelection = useCallback(() => setSelection(null), []);
+
+  const updateComposer = useCallback((next: ComposerState | null) => {
+    setComposer(next);
+    if (!next) setSelection(null);
+  }, []);
 
   const registerSection = useCallback(
     (path: string, element: HTMLElement | null) => {
@@ -884,8 +949,13 @@ export function App() {
       allowStaging: meta?.allowStaging ?? false,
       hunkStaging,
       composer,
-      setComposer,
+      setComposer: updateComposer,
       saveComposer,
+      selection,
+      pickLine,
+      selectRange: applySelection,
+      openComment,
+      clearSelection,
       mergePalette,
       loadFile,
       toggleViewed,
@@ -901,7 +971,13 @@ export function App() {
       meta?.allowStaging,
       hunkStaging,
       composer,
+      updateComposer,
       saveComposer,
+      selection,
+      pickLine,
+      applySelection,
+      openComment,
+      clearSelection,
       mergePalette,
       loadFile,
       toggleViewed,
@@ -1382,6 +1458,7 @@ export function App() {
         findQuery
       )
         stepMatch(event.key === 'n' ? 1 : -1);
+      else if (event.key === 'Escape' && selection) setSelection(null);
       else if (event.key === 'Escape' && findOpen) closeFind();
       else if (event.key === 'j') stepFile(1);
       else if (event.key === 'k') stepFile(-1);
@@ -1415,6 +1492,7 @@ export function App() {
     stepMatch,
     openRepoSearch,
     focusFileFilter,
+    selection,
   ]);
 
   useEffect(
@@ -1741,7 +1819,8 @@ export function App() {
         </div>
         {review.comments.length === 0 ? (
           <p className="comment-tip">
-            Tip: tap or click a line number to leave a comment.
+            Tip: tap or click a line number to select it, then the + button to
+            comment.
           </p>
         ) : null}
         <div className={`files${diffIsCurrent ? '' : ' dimmed'}`}>

@@ -69,3 +69,8 @@ export async function expectStickyFilter(page: Page) {
   await filter.getByLabel('Filter files').fill('timers');
   await expect(page.locator('.drawer .file-row:not(.other)')).toHaveCount(1);
 }
+
+export async function commentOnSelection(page: Page) {
+  await page.getByRole('button', { name: 'Comment on selected lines' }).click();
+  await expect(page.locator('.composer textarea')).toBeVisible();
+}

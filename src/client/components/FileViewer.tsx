@@ -19,12 +19,14 @@ import { api, ApiError, type ViewParams } from '../api.ts';
 import { copyText } from '../clipboard.ts';
 import { useDiffActions } from '../diffContext.ts';
 import { sameMatch, textMatches, type FindMatch } from '../find.ts';
-import { useLineDrag, type LineSide } from '../lineDrag.ts';
+import { lineOf, useLineDrag } from '../lineDrag.ts';
+import { selectionFor } from '../lineSelection.ts';
 import {
   commentAnchor,
   type ReviewComment,
   type SnippetLine,
 } from '../state/review.ts';
+import { AddButton, canHover } from './AddButton.tsx';
 import { Code } from './Code.tsx';
 import { CommentThread } from './Comments.tsx';
 import { FindBar } from './FindBar.tsx';
@@ -155,6 +157,7 @@ interface ViewerLineProps {
   selected: boolean;
   commented: boolean;
   target: boolean;
+  selectionEnd: boolean;
 }
 
 const ViewerLine = memo(function ViewerLine({
@@ -165,18 +168,23 @@ const ViewerLine = memo(function ViewerLine({
   selected,
   commented,
   target,
+  selectionEnd,
 }: ViewerLineProps) {
+  const [hover, setHover] = useState(false);
   return (
     <div
       className={`ln ln-ctx${selected ? ' ln-selected' : ''}${target ? ' ln-target' : ''}`}
       data-side="new"
       data-line={number}
+      onMouseEnter={canHover ? () => setHover(true) : undefined}
+      onMouseLeave={canHover ? () => setHover(false) : undefined}
     >
       <span
         className={`gutter${commented ? ' has-comment' : ''}`}
         data-gutter=""
       >
         {number}
+        {selectionEnd || hover ? <AddButton selection={selectionEnd} /> : null}
       </span>
       <span className="marker" aria-hidden="true">
         {' '}
@@ -404,6 +412,9 @@ export function FileViewer(props: FileViewerProps) {
     if (request) openFind(request.query);
   }, [request, openFind]);
 
+  const hasSelection = actions.selection?.origin === 'viewer';
+  const { clearSelection } = actions;
+
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
@@ -426,14 +437,25 @@ export function FileViewer(props: FileViewerProps) {
       else if (event.key === 'n' && findOpen && query) step(1);
       else if (event.key === 'N' && findOpen && query) step(-1);
       else if (event.key === 'Escape') {
-        if (findOpen) closeFind();
+        if (hasSelection) clearSelection();
+        else if (findOpen) closeFind();
         else onClose();
       } else return;
       event.preventDefault();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [active, findOpen, query, step, openFind, closeFind, onClose]);
+  }, [
+    active,
+    findOpen,
+    query,
+    step,
+    openFind,
+    closeFind,
+    onClose,
+    hasSelection,
+    clearSelection,
+  ]);
 
   const composer =
     actions.composer?.origin === 'viewer' &&
@@ -448,47 +470,27 @@ export function FileViewer(props: FileViewerProps) {
       ? actions.composer
       : null;
 
-  const selectLine = (side: LineSide, line: number) => {
+  const drag = useLineDrag((side, start, end, dragged, detail) => {
     if (side !== 'new') return;
-    const currentComposer = composer;
-    if (currentComposer && !currentComposer.editingId) {
-      if (line === currentComposer.start && line === currentComposer.end)
-        return;
-      actions.setComposer({
-        ...currentComposer,
-        start: Math.min(currentComposer.start, line),
-        end: Math.max(currentComposer.end, line),
+    if (dragged) {
+      actions.selectRange({
+        path,
+        side,
+        start,
+        end,
+        anchor: detail.anchor,
+        origin: 'viewer',
       });
       return;
     }
-    actions.setComposer({
-      path,
-      side: 'new',
-      start: line,
-      end: line,
-      editingId: null,
-      initialBody: '',
-      origin: 'viewer',
-    });
-  };
-
-  const drag = useLineDrag((side, start, end, dragged) => {
-    if (!dragged) {
-      selectLine(side, start);
-      return;
-    }
-    actions.setComposer({
-      path,
-      side: 'new',
-      start,
-      end,
-      editingId: null,
-      initialBody: '',
-      origin: 'viewer',
-    });
+    actions.pickLine(
+      { path, side, line: start, origin: 'viewer' },
+      detail.shift ? 'extend' : 'single',
+    );
   }, bodyRef);
 
-  const highlight = drag.span ?? composer;
+  const selection = selectionFor(actions.selection, path, 'viewer');
+  const highlight = drag.span ?? composer ?? selection;
   const lineComments = props.comments.filter(
     (comment) => comment.side === 'new',
   );
@@ -537,14 +539,19 @@ export function FileViewer(props: FileViewerProps) {
         className="hunks viewer-lines"
         style={digitsStyle(last)}
         onClick={(event) => {
-          if (drag.takeClick()) return;
           const element = event.target;
           if (!(element instanceof Element)) return;
+          const add = element.closest('[data-line-add]');
+          const addPoint = add ? lineOf(add) : null;
+          if (addPoint) {
+            actions.openComment({ path, ...addPoint, origin: 'viewer' });
+            return;
+          }
+          if (drag.takeClick()) return;
           const gutter = element.closest('[data-gutter]');
-          const row = gutter?.closest('.ln');
-          const number = Number(row?.getAttribute('data-line'));
-          if (gutter && Number.isInteger(number) && number > 0)
-            selectLine('new', number);
+          const point = gutter ? lineOf(gutter) : null;
+          if (point)
+            actions.pickLine({ path, ...point, origin: 'viewer' }, 'tap');
         }}
         onPointerDown={drag.onPointerDown}
         onMouseDown={drag.onMouseDown}
@@ -582,6 +589,12 @@ export function FileViewer(props: FileViewerProps) {
                         )}
                         commented={commented.has(number)}
                         target={target === number}
+                        selectionEnd={Boolean(
+                          !drag.span &&
+                          !composer &&
+                          selection &&
+                          selection.end === number,
+                        )}
                       />
                       {threads || composerHere ? (
                         <div className="ln-thread" key={anchorKey}>
@@ -811,6 +824,7 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
                 selected={false}
                 commented={false}
                 target={number === line}
+                selectionEnd={false}
               />
             );
           })}
