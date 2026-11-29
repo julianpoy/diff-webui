@@ -1,4 +1,4 @@
-import { ArrowLeft, Copy, Menu as MenuIcon, Search } from 'lucide-react';
+import { Copy, Diff, Menu as MenuIcon, Search, X } from 'lucide-react';
 import {
   Fragment,
   memo,
@@ -555,14 +555,20 @@ export function FileViewer(props: FileViewerProps) {
     >
       <header className="viewer-header">
         <div className="viewer-bar">
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Close file"
-            onClick={onClose}
-          >
-            <ArrowLeft size={20} />
-          </button>
+          <div className="viewer-actions">
+            <button type="button" className="button" onClick={onClose}>
+              <X size={16} /> Close file
+            </button>
+            {props.inDiff ? (
+              <button
+                type="button"
+                className="button"
+                onClick={props.onShowChanges}
+              >
+                <Diff size={16} /> Show changes
+              </button>
+            ) : null}
+          </div>
           <div className="viewer-title" title={path}>
             <span className="viewer-path">
               {dir ? <span className="path-dir">{dir}</span> : null}
@@ -573,48 +579,41 @@ export function FileViewer(props: FileViewerProps) {
               {file.total > 0 ? ` · ${file.total.toLocaleString()} lines` : ''}
             </span>
           </div>
-          {props.inDiff ? (
-            <button
-              type="button"
-              className="button small"
-              onClick={props.onShowChanges}
-            >
-              Show changes
-            </button>
-          ) : null}
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Find in file"
-            onClick={() => openFind(null)}
-          >
-            <Search size={19} />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Copy path"
-            onClick={() =>
-              void copyText(path).then((ok) =>
-                toast(
-                  ok ? 'Path copied' : 'Could not copy',
-                  ok ? 'success' : 'error',
-                ),
-              )
-            }
-          >
-            <Copy size={18} />
-          </button>
-          {!props.isWide ? (
+          <div className="viewer-tools">
             <button
               type="button"
               className="icon-button"
-              aria-label="Open files and worktrees"
-              onClick={props.onOpenDrawer}
+              aria-label="Find in file"
+              onClick={() => openFind(null)}
             >
-              <MenuIcon size={20} />
+              <Search size={20} />
             </button>
-          ) : null}
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Copy path"
+              onClick={() =>
+                void copyText(path).then((ok) =>
+                  toast(
+                    ok ? 'Path copied' : 'Could not copy',
+                    ok ? 'success' : 'error',
+                  ),
+                )
+              }
+            >
+              <Copy size={20} />
+            </button>
+            {!props.isWide ? (
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Open files and worktrees"
+                onClick={props.onOpenDrawer}
+              >
+                <MenuIcon size={20} />
+              </button>
+            ) : null}
+          </div>
         </div>
         {findOpen ? (
           <FindBar

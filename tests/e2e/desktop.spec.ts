@@ -314,8 +314,43 @@ test('shows changes for a viewer file that is in the diff', async ({
   await page.getByRole('button', { name: 'Show changes' }).click();
   await expect(page.locator('.viewer')).toHaveCount(0);
   await expect(
-    fileSection(page, 'src/timers.ts').locator('.file-header'),
+    fileSection(page, 'src/timers.ts').locator(
+      '.ln[data-side="new"][data-line="3"]',
+    ),
   ).toBeInViewport();
+});
+
+test('shows changes after opening one file from another', async ({ page }) => {
+  await openApp(page);
+  await page.getByLabel('Filter files').fill('format');
+  await page.locator('.other-files .file-row').first().click();
+  await expect(page.locator('.viewer-subtitle')).toContainText(
+    'Not in this diff',
+  );
+  await page.keyboard.press(' ');
+  await page.keyboard.press('s');
+  await page.keyboard.press('g');
+  const input = page.getByRole('searchbox', {
+    name: 'Search text in the repo',
+  });
+  await input.fill('clearTimeout');
+  await expect(page.locator('.result-row')).toHaveCount(1);
+  await input.press('Enter');
+  await expect(page.locator('.viewer-subtitle')).toContainText(
+    'Changed in this diff',
+  );
+  await page.getByRole('button', { name: 'Show changes' }).click();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/file=/);
+  await expect(
+    fileSection(page, 'src/timers.ts').locator(
+      '.ln[data-side="new"][data-line="3"]',
+    ),
+  ).toBeInViewport();
+  await page.goBack();
+  await expect(page.locator('.viewer-subtitle')).toContainText(
+    'Not in this diff',
+  );
 });
 
 test('drags line numbers in the file viewer', async ({ page }) => {

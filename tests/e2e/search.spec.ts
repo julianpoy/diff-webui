@@ -166,6 +166,10 @@ test('opens a file outside the diff and closes it with back', async ({
     'export function percent',
   );
   await expect(page).toHaveURL(/file=src%2Futils%2Fformat\.ts/);
+  await expect(page.getByRole('button', { name: 'Close file' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Show changes' })).toHaveCount(
+    0,
+  );
   await page.goBack();
   await expect(viewer).toHaveCount(0);
   await expect(page).not.toHaveURL(/file=/);
@@ -293,4 +297,66 @@ test('offers search for selected text', async ({ page }) => {
     page.getByRole('searchbox', { name: 'Search text in the repo' }),
   ).toHaveValue('clearTimeout');
   await expect(page.locator('.result-row')).toHaveCount(1);
+});
+
+async function openSearchResult(page: Page, query: string) {
+  await moreMenu(page, 'Search repo');
+  await page
+    .getByRole('searchbox', { name: 'Search text in the repo' })
+    .fill(query);
+  await expect(page.locator('.result-row')).toHaveCount(1);
+  await page.locator('.result-row').click();
+  await expect(page.locator('.viewer')).toBeVisible();
+}
+
+test('shows the changes of a viewed file from the viewer', async ({ page }) => {
+  await openApp(page);
+  const server = fileSection(page, 'src/server.ts');
+  await server.locator('.viewed-toggle').click();
+  await expect(server).toHaveClass(/collapsed/);
+  await openSearchResult(page, 'retries: 5');
+  await expect(page.locator('.viewer .ln-target')).toHaveAttribute(
+    'data-line',
+    '29',
+  );
+  await page.getByRole('button', { name: 'Show changes' }).click();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(server).not.toHaveClass(/collapsed/);
+  await expect(
+    server.locator('.ln[data-side="new"][data-line="29"]'),
+  ).toBeInViewport();
+  await expect(server.getByLabel('Mark src/server.ts as viewed')).toBeChecked();
+  await page.evaluate(() =>
+    window.scrollTo({ top: document.documentElement.scrollHeight }),
+  );
+  await expect(server).toHaveClass(/collapsed/);
+});
+
+test('loads a large file to show its changes from the viewer', async ({
+  page,
+}) => {
+  await openApp(page);
+  await openSearchResult(page, 'line 2399:');
+  await page.getByRole('button', { name: 'Show changes' }).click();
+  const big = fileSection(page, 'data/big.txt');
+  await expect(big.getByRole('button', { name: 'Load diff' })).toHaveCount(0);
+  await expect(
+    big.locator('.ln[data-side="new"][data-line="2399"]'),
+  ).toBeInViewport();
+});
+
+test('opens a changed file from the drawer while the viewer is open', async ({
+  page,
+}) => {
+  await openApp(page);
+  await openSearchResult(page, 'toFixed');
+  await page
+    .getByRole('button', { name: 'Open files and worktrees' })
+    .last()
+    .click();
+  await page.locator('.drawer .file-row', { hasText: 'timers.ts' }).click();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(
+    fileSection(page, 'src/timers.ts').locator('.file-header'),
+  ).toBeInViewport();
 });

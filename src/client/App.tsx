@@ -290,7 +290,6 @@ export function App() {
   const findOpenedSeen = useRef(false);
   const findOpenedRef = useRef<string | null>(null);
   findOpenedRef.current = findOpened;
-  const afterViewerClose = useRef<(() => void) | null>(null);
   const chain = useRef<{ keys: string; timer: number } | null>(null);
 
   const sections = useRef(new Map<string, HTMLElement>());
@@ -339,6 +338,11 @@ export function App() {
   useEffect(() => {
     void start();
   }, [start]);
+
+  useEffect(() => {
+    if ('scrollRestoration' in window.history)
+      window.history.scrollRestoration = 'manual';
+  }, []);
 
   const applyRange = (
     current: ViewParams,
@@ -1118,16 +1122,38 @@ export function App() {
     [isWide],
   );
 
-  const closeViewer = useCallback((then?: () => void) => {
+  const closeViewer = useCallback(() => {
     if (historyLayer() === 'viewer') {
-      afterViewerClose.current = then ?? null;
       window.history.back();
       return;
     }
     setViewer(null);
     window.history.replaceState(null, '', buildUrl(viewRef.current, null));
-    if (then) window.requestAnimationFrame(then);
   }, []);
+
+  const showInDiff = useCallback(
+    async (path: string, line: number | null) => {
+      const file = filesRef.current.find((entry) => entry.path === path);
+      window.history.replaceState(null, '', buildUrl(viewRef.current, null));
+      flushSync(() => {
+        setViewer(null);
+        setViewerFind(null);
+        setSearchOpen(null);
+        if (!isWide) setDrawerOpen(false);
+      });
+      if (!file) return;
+      if (file.deferred) await loadFile(file);
+      const open = naturallyCollapsed(file) ? path : null;
+      if (open !== findOpenedRef.current) {
+        findOpenedSeen.current = false;
+        flushSync(() => setFindOpened(open));
+      }
+      window.requestAnimationFrame(() =>
+        scrollToPath(path, line ? { side: 'new', line } : undefined),
+      );
+    },
+    [isWide, loadFile, naturallyCollapsed, scrollToPath],
+  );
 
   const openRepoSearch = useCallback(
     (query: string) => {
@@ -1154,9 +1180,6 @@ export function App() {
       setSearchOpen((current) =>
         historyLayer() === 'search' ? (current ?? { query: '' }) : null,
       );
-      const then = afterViewerClose.current;
-      afterViewerClose.current = null;
-      if (then && !next) window.requestAnimationFrame(then);
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -1202,7 +1225,7 @@ export function App() {
   }, []);
 
   const selectFromList = (path: string) => {
-    if (viewer) closeViewer(() => selectFile(path));
+    if (viewer) void showInDiff(path, null);
     else selectFile(path);
   };
 
@@ -1849,10 +1872,7 @@ export function App() {
               comments={commentsByPath.get(viewer.path) ?? emptyComments}
               findRequest={viewerFind}
               onClose={() => closeViewer()}
-              onShowChanges={() => {
-                const path = viewer.path;
-                closeViewer(() => selectFile(path));
-              }}
+              onShowChanges={() => void showInDiff(viewer.path, viewer.line)}
               onOpenDrawer={() => setDrawerOpen(true)}
               onLang={rememberLang}
             />

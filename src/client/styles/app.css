@@ -2725,16 +2725,46 @@ mark.find-hit.find-current {
 
 .viewer-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
-  height: var(--topbar-h);
-  padding: 0 calc(6px + var(--safe-right)) 0 calc(6px + var(--safe-left));
+  gap: 2px 8px;
+  min-height: var(--topbar-h);
+  padding: 0 calc(10px + var(--safe-right)) 0 calc(10px + var(--safe-left));
 }
 
-.viewer-bar .button {
-  min-height: 30px;
+.viewer-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.viewer-actions .button {
+  min-height: 32px;
   padding: 0 10px;
   font-size: 13px;
+}
+
+.viewer-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin-right: -10px;
+}
+
+@media (max-width: 719.98px) {
+  .viewer-bar {
+    padding-top: 2px;
+  }
+
+  .viewer-actions {
+    order: 2;
+    flex-basis: 100%;
+    padding-bottom: 8px;
+  }
+
+  .viewer-actions .button {
+    flex: 1;
+  }
 }
 
 .viewer-title {
@@ -2742,7 +2772,6 @@ mark.find-hit.find-current {
   flex: 1;
   flex-direction: column;
   min-width: 0;
-  padding: 0 6px;
 }
 
 .viewer-path {
