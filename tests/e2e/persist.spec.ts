@@ -15,7 +15,21 @@ import {
   openSettings,
 } from './helpers.ts';
 
-test.use({ baseURL: urls.persist });
+function persistUrl(): string {
+  return test.info().project.name.startsWith('webkit')
+    ? urls.persistWebkit
+    : urls.persist;
+}
+
+test.use({
+  baseURL: async ({}, use, testInfo) => {
+    await use(
+      testInfo.project.name.startsWith('webkit')
+        ? urls.persistWebkit
+        : urls.persist,
+    );
+  },
+});
 
 const stateSchema = z.object({ version: z.number(), state: reviewStateSchema });
 const metaSchema = z.object({
@@ -24,14 +38,14 @@ const metaSchema = z.object({
 });
 
 async function savedState(page: Page) {
-  const response = await page.request.get(`${urls.persist}api/state`);
+  const response = await page.request.get(`${persistUrl()}api/state`);
   return stateSchema.parse(await response.json());
 }
 
 async function newDevice(browser: Browser) {
   const context = await browser.newContext({
     ...devices['iPhone 15'],
-    baseURL: urls.persist,
+    baseURL: persistUrl(),
   });
   return context.newPage();
 }
@@ -51,7 +65,7 @@ async function comment(page: Page, line: number, body: string) {
 
 test('moves comments saved in the browser to the server', async ({ page }) => {
   const meta = metaSchema.parse(
-    await (await page.request.get(`${urls.persist}api/meta`)).json(),
+    await (await page.request.get(`${persistUrl()}api/meta`)).json(),
   );
   expect((await savedState(page)).state.reviews).toEqual({});
   const scope = `${meta.repoName}|${meta.defaultWorktree}`;

@@ -6,11 +6,13 @@ const server = process.env['DIFF_WEBUI_BIN']
 const readOnlyPort = 4301;
 const stagingPort = 4302;
 const persistPort = 4303;
+const persistWebkitPort = 4304;
 
 export const urls = {
   readOnly: `http://127.0.0.1:${readOnlyPort}/`,
   staging: `http://127.0.0.1:${stagingPort}/`,
   persist: `http://127.0.0.1:${persistPort}/`,
+  persistWebkit: `http://127.0.0.1:${persistWebkitPort}/`,
 };
 
 const browsers = new Set(
@@ -80,6 +82,11 @@ export default defineConfig({
     {
       command: `node tests/fixtures/makeRepo.ts .tmp/e2e-persist && ${server} .tmp/e2e-persist/demo-app --port ${persistPort}`,
       url: `${urls.persist}api/meta`,
+      reuseExistingServer: false,
+    },
+    {
+      command: `node tests/fixtures/makeRepo.ts .tmp/e2e-persist-webkit && ${server} .tmp/e2e-persist-webkit/demo-app --port ${persistWebkitPort}`,
+      url: `${urls.persistWebkit}api/meta`,
       reuseExistingServer: false,
     },
   ],
