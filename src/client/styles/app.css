@@ -2884,6 +2884,7 @@ mark.find-hit.find-current {
 }
 
 .viewer-header {
+  position: relative;
   flex: none;
   padding-top: var(--safe-top);
   border-bottom: 1px solid var(--border);
@@ -2932,6 +2933,49 @@ mark.find-hit.find-current {
   .viewer-actions .button {
     flex: 1;
   }
+}
+
+.history-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: calc(8px + var(--safe-right));
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  width: min(440px, calc(100% - 16px - var(--safe-left) - var(--safe-right)));
+  max-height: min(70vh, 560px);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: var(--shadow-lg);
+}
+
+.history-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 12px;
+  border-bottom: 1px solid var(--border-muted);
+}
+
+.history-title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.history-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border: 0;
+  border-radius: 0 0 10px 10px;
+}
+
+.history-note {
+  margin: 0;
+  padding: 8px 12px;
+  font-size: 12px;
 }
 
 .viewer-title {

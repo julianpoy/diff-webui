@@ -22,6 +22,7 @@ function comment(id: string, body = 'Looks off'): ReviewComment {
     body,
     snippet: [{ marker: '+', text: 'const answer = 42;' }],
     createdAt: 1,
+    rev: null,
   };
 }
 
@@ -129,6 +130,17 @@ describe('applyOp', () => {
         entries: [['a.ts', 'old', 'b1']],
       }),
     ).toBe(state);
+  });
+
+  it('reads comments saved before they could point at a commit', () => {
+    const { rev, ...old } = comment('one');
+    expect(rev).toBeNull();
+    const state = reviewStateSchema.parse({
+      reviews: { scope: { comments: [old], summary: '' } },
+      viewed: {},
+      instructions: null,
+    });
+    expect(state.reviews['scope']?.comments[0]?.rev).toBeNull();
   });
 
   it('reads viewed marks saved before versions were kept', () => {

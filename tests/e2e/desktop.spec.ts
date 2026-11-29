@@ -498,3 +498,31 @@ test('offers regular shortcuts next to the vim ones', async ({ page }) => {
   await page.keyboard.press('ControlOrMeta+Shift+G');
   await expect(count).toHaveText('1 of 2');
 });
+
+test('moves through file history with vim keys and arrow keys', async ({
+  page,
+}) => {
+  await openApp(page);
+  const url = new URL(page.url());
+  url.searchParams.set('file', 'src/utils/format.ts');
+  await page.goto(url.toString());
+  await page.getByRole('button', { name: 'File history' }).click();
+  const panel = page.getByRole('dialog', { name: 'File history' });
+  const rows = panel.locator('.commit-row');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.first()).toBeFocused();
+  await page.keyboard.press('j');
+  await page.keyboard.press('ArrowDown');
+  await expect(rows.nth(2)).toBeFocused();
+  await page.keyboard.press('k');
+  await expect(rows.nth(1)).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('.viewer-subtitle')).toContainText('At commit');
+  await page.getByRole('button', { name: 'File history' }).click();
+  await expect(panel.locator('.commit-row.selected')).toContainText(
+    'feat: add percent formatter',
+  );
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator('.viewer')).toBeVisible();
+});

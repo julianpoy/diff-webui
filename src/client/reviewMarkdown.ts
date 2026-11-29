@@ -18,11 +18,14 @@ const fenceLanguages: Record<string, string> = {
 };
 
 function lineLabel(comment: ReviewComment, outdated: boolean): string {
-  if (comment.side === 'file') return 'Whole file';
+  const at = comment.rev
+    ? ` in the file as it was at commit ${comment.rev.slice(0, 12)}`
+    : '';
+  if (comment.side === 'file') return `Whole file${at}`;
   const range =
     comment.start === comment.end
-      ? `Line ${comment.start}`
-      : `Lines ${comment.start}-${comment.end}`;
+      ? `Line ${comment.start}${at}`
+      : `Lines ${comment.start}-${comment.end}${at}`;
   if (outdated)
     return `${range}, outdated: this code has changed since the comment was written, and the code below shows how it was`;
   return comment.side === 'old'

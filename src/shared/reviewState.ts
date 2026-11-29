@@ -18,6 +18,7 @@ export const reviewCommentSchema = z.object({
   body: z.string().max(100000),
   snippet: z.array(snippetLineSchema).max(2000),
   createdAt: z.number(),
+  rev: z.string().max(64).nullable().default(null),
 });
 export type ReviewComment = z.infer<typeof reviewCommentSchema>;
 

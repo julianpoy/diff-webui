@@ -466,6 +466,7 @@ export function ReviewSheet({
                             ? `L${comment.start}`
                             : `L${comment.start}-${comment.end}`}
                         {comment.side === 'old' ? ' (old)' : ''}
+                        {comment.rev ? ` @${comment.rev.slice(0, 7)}` : ''}
                       </span>
                       {outdated.has(comment.id) ? (
                         <span className="badge outdated-badge">outdated</span>

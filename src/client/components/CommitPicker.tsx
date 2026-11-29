@@ -24,7 +24,7 @@ const units: Array<[Intl.RelativeTimeFormatUnit, number]> = [
   ['minute', 60],
 ];
 
-function relativeTime(date: string): string {
+export function relativeTime(date: string): string {
   const time = Date.parse(date);
   if (Number.isNaN(time)) return '';
   const seconds = (time - Date.now()) / 1000;

@@ -1,7 +1,9 @@
 import {
   Copy,
   Diff,
+  FilePen,
   FolderTree,
+  History,
   Menu as MenuIcon,
   Search,
   X,
@@ -20,7 +22,7 @@ import {
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
-import type { Segment } from '../../shared/schema.ts';
+import type { HistoryCommit, Segment } from '../../shared/schema.ts';
 import { matcher, type Range } from '../../shared/search.ts';
 import { api, ApiError, type ViewParams } from '../api.ts';
 import { copyText } from '../clipboard.ts';
@@ -37,6 +39,7 @@ import { AddButton, hoverHandlers } from './AddButton.tsx';
 import { Code } from './Code.tsx';
 import { CommentThread } from './Comments.tsx';
 import { FindBar } from './FindBar.tsx';
+import { HistoryPanel } from './HistoryPanel.tsx';
 import { selectedText } from './SelectionBar.tsx';
 import { toast } from './Toasts.tsx';
 
@@ -97,13 +100,19 @@ function emptyLines(key: string): FileLines {
   return { key, first: 1, lines: [], total: 0, done: false, error: null };
 }
 
+export interface ViewerRev {
+  sha: string;
+  from: string;
+}
+
 function useWholeFile(
   view: ViewParams,
   path: string,
+  rev: string | null,
   onLang: (path: string, lang: string | null) => void,
 ): FileLines {
   const { mergePalette } = useDiffActions();
-  const key = `${viewSignature(view)}|${path}`;
+  const key = `${viewSignature(view)}|${path}|${rev ?? ''}`;
   const [state, setState] = useState<FileLines>(() => emptyLines(key));
   const viewRef = useRef(view);
   viewRef.current = view;
@@ -128,6 +137,7 @@ function useWholeFile(
             start,
             start + chunkSize - 1,
             controller.signal,
+            rev,
           );
           mergePalette(response.palette);
           langRef.current(path, response.lang);
@@ -151,7 +161,7 @@ function useWholeFile(
     };
     void run();
     return () => controller.abort();
-  }, [key, path, mergePalette]);
+  }, [key, path, rev, mergePalette]);
 
   return state.key === key ? state : emptyLines(key);
 }
@@ -221,6 +231,8 @@ export interface ViewerFindRequest {
 interface FileViewerProps {
   path: string;
   line: number | null;
+  rev: ViewerRev | null;
+  onOpenVersion: (commit: HistoryCommit | null) => void;
   view: ViewParams;
   inDiff: boolean;
   isWide: boolean;
@@ -237,7 +249,9 @@ interface FileViewerProps {
 export function FileViewer(props: FileViewerProps) {
   const { path, view, active, onClose } = props;
   const actions = useDiffActions();
-  const file = useWholeFile(view, path, props.onLang);
+  const sha = props.rev?.sha ?? null;
+  const file = useWholeFile(view, path, sha, props.onLang);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const findInput = useRef<HTMLInputElement>(null);
   const [findOpen, setFindOpen] = useState(false);
@@ -533,7 +547,7 @@ export function FileViewer(props: FileViewerProps) {
   if (isImagePath(path)) {
     body = (
       <div className="viewer-image checker">
-        <img src={api.blobUrl(view, path, 'new', 'viewer')} alt={path} />
+        <img src={api.blobUrl(view, path, 'new', 'viewer', sha)} alt={path} />
       </div>
     );
   } else if (file.error) {
@@ -652,6 +666,15 @@ export function FileViewer(props: FileViewerProps) {
                 <Diff size={16} /> Show changes
               </button>
             ) : null}
+            {sha ? (
+              <button
+                type="button"
+                className="button"
+                onClick={() => props.onOpenVersion(null)}
+              >
+                <FilePen size={16} /> Current version
+              </button>
+            ) : null}
           </div>
           <div className="viewer-title" title={path}>
             <span className="viewer-path">
@@ -659,11 +682,25 @@ export function FileViewer(props: FileViewerProps) {
               <span className="path-name">{name}</span>
             </span>
             <span className="viewer-subtitle">
-              {props.inDiff ? 'Changed in this diff' : 'Not in this diff'}
+              {sha
+                ? `At commit ${sha.slice(0, 7)}`
+                : props.inDiff
+                  ? 'Changed in this diff'
+                  : 'Not in this diff'}
               {file.total > 0 ? ` · ${file.total.toLocaleString()} lines` : ''}
             </span>
           </div>
           <div className="viewer-tools">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="File history"
+              title="File history"
+              aria-expanded={historyOpen}
+              onClick={() => setHistoryOpen((open) => !open)}
+            >
+              <History size={20} />
+            </button>
             <button
               type="button"
               className="icon-button"
@@ -708,6 +745,18 @@ export function FileViewer(props: FileViewerProps) {
             ) : null}
           </div>
         </div>
+        {historyOpen ? (
+          <HistoryPanel
+            worktree={view.worktree}
+            path={props.rev?.from ?? path}
+            current={sha}
+            onPick={(commit) => {
+              setHistoryOpen(false);
+              if ((commit?.sha ?? null) !== sha) props.onOpenVersion(commit);
+            }}
+            onClose={() => setHistoryOpen(false)}
+          />
+        ) : null}
         {findOpen ? (
           <FindBar
             query={query}

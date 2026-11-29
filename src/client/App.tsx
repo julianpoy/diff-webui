@@ -52,6 +52,7 @@ import { FileList } from './components/FileList.tsx';
 import {
   FileViewer,
   type ViewerFindRequest,
+  type ViewerRev,
 } from './components/FileViewer.tsx';
 import { FindBar } from './components/FindBar.tsx';
 import type { PathInfo } from './components/FileBadges.tsx';
@@ -142,6 +143,7 @@ interface SinceView {
 interface ViewerState {
   path: string;
   line: number | null;
+  rev: ViewerRev | null;
 }
 
 const historyStateSchema = z.object({
@@ -158,7 +160,12 @@ function viewerFromUrl(): ViewerState | null {
   const path = params.get('file');
   if (!path) return null;
   const line = Number(params.get('line'));
-  return { path, line: Number.isInteger(line) && line > 0 ? line : null };
+  const sha = params.get('rev');
+  return {
+    path,
+    line: Number.isInteger(line) && line > 0 ? line : null,
+    rev: sha ? { sha, from: params.get('revfrom') ?? path } : null,
+  };
 }
 
 function buildUrl(view: ViewParams, viewer: ViewerState | null): string {
@@ -174,6 +181,11 @@ function buildUrl(view: ViewParams, viewer: ViewerState | null): string {
   if (viewer) {
     params.set('file', viewer.path);
     if (viewer.line) params.set('line', String(viewer.line));
+    if (viewer.rev) {
+      params.set('rev', viewer.rev.sha);
+      if (viewer.rev.from !== viewer.path)
+        params.set('revfrom', viewer.rev.from);
+    }
   }
   return `${window.location.pathname}?${params.toString()}`;
 }
@@ -321,6 +333,8 @@ export function App() {
   } | null>(null);
   const [viewer, setViewer] = useState<ViewerState | null>(viewerFromUrl);
   const [viewerFind, setViewerFind] = useState<ViewerFindRequest | null>(null);
+  const viewerRef = useRef(viewer);
+  viewerRef.current = viewer;
   const [searchOpen, setSearchOpen] = useState<{ query: string } | null>(null);
   const [treeOpen, setTreeOpen] = useState(false);
   const [repoPaths, setRepoPaths] = useState<{
@@ -624,7 +638,7 @@ export function App() {
   const anchorRequest = useMemo(
     () =>
       review.comments.flatMap((comment) => {
-        if (comment.side === 'file') return [];
+        if (comment.side === 'file' || comment.rev !== null) return [];
         const skip = comment.side === 'new' ? '-' : '+';
         const lines = comment.snippet
           .filter((line) => line.marker !== skip)
@@ -692,6 +706,7 @@ export function App() {
   const commentsByPath = useMemo(() => {
     const map = new Map<string, ReviewComment[]>();
     for (const comment of placedReview.comments) {
+      if (comment.rev !== null) continue;
       const list = map.get(comment.path) ?? [];
       list.push(comment);
       map.set(comment.path, list);
@@ -701,9 +716,10 @@ export function App() {
 
   const commentCounts = useMemo(() => {
     const map = new Map<string, number>();
-    for (const [path, list] of commentsByPath) map.set(path, list.length);
+    for (const comment of review.comments)
+      map.set(comment.path, (map.get(comment.path) ?? 0) + 1);
     return map;
-  }, [commentsByPath]);
+  }, [review.comments]);
 
   const naturallyCollapsed = useCallback(
     (file: DiffFile) =>
@@ -1061,6 +1077,7 @@ export function App() {
           end: composer.end,
           body: body.trim(),
           snippet,
+          rev: composer.rev,
         });
       }
       setComposer(null);
@@ -1110,6 +1127,10 @@ export function App() {
       editingId: null,
       initialBody: '',
       origin: range.origin,
+      rev:
+        range.origin === 'viewer'
+          ? (viewerRef.current?.rev?.sha ?? null)
+          : null,
     });
   }, []);
 
@@ -1438,8 +1459,13 @@ export function App() {
   }, []);
 
   const openViewer = useCallback(
-    (path: string, line: number | null, mode: 'push' | 'replace') => {
-      const next = { path, line };
+    (
+      path: string,
+      line: number | null,
+      mode: 'push' | 'replace',
+      rev: ViewerRev | null = null,
+    ) => {
+      const next = { path, line, rev };
       const url = buildUrl(viewRef.current, next);
       if (mode === 'push')
         window.history.pushState({ layer: 'viewer' }, '', url);
@@ -1529,13 +1555,16 @@ export function App() {
   }, [overlayOpen]);
 
   const viewerPath = viewer?.path ?? null;
+  const viewerSha = viewer?.rev?.sha ?? null;
   useEffect(() => {
     setComposer((current) =>
-      current?.origin === 'viewer' && current.path !== viewerPath
+      current?.origin === 'viewer' &&
+      (current.path !== viewerPath || current.rev !== viewerSha)
         ? null
         : current,
     );
-  }, [viewerPath]);
+    setSelection((current) => (current?.origin === 'viewer' ? null : current));
+  }, [viewerPath, viewerSha]);
 
   const rememberLang = useCallback((path: string, lang: string | null) => {
     setExtraLangs((current) =>
@@ -1971,6 +2000,15 @@ export function App() {
   const jumpToComment = (comment: ReviewComment) => {
     setSheet(null);
     const file = files.find((entry) => entry.path === comment.path);
+    if (comment.rev !== null) {
+      openViewer(
+        comment.path,
+        comment.side === 'file' ? null : comment.end,
+        'push',
+        { sha: comment.rev, from: comment.path },
+      );
+      return;
+    }
     if (!file) {
       openViewer(
         comment.path,
@@ -1993,6 +2031,18 @@ export function App() {
       ),
     );
   };
+
+  const viewerComments = useMemo(
+    () =>
+      viewer
+        ? placedReview.comments.filter(
+            (comment) =>
+              comment.path === viewer.path &&
+              comment.rev === (viewer.rev?.sha ?? null),
+          )
+        : emptyComments,
+    [viewer, placedReview.comments],
+  );
 
   const presentPaths = useMemo(
     () => new Set(files.map((file) => file.path)),
@@ -2307,16 +2357,27 @@ export function App() {
           ) : null}
           {viewer ? (
             <FileViewer
-              key={viewer.path}
+              key={`${viewer.path}@${viewer.rev?.sha ?? ''}`}
               path={viewer.path}
               line={viewer.line}
+              rev={viewer.rev}
+              onOpenVersion={(rev) =>
+                openViewer(
+                  rev?.path ?? viewer.rev?.from ?? viewer.path,
+                  null,
+                  'replace',
+                  rev
+                    ? { sha: rev.sha, from: viewer.rev?.from ?? viewer.path }
+                    : null,
+                )
+              }
               view={diffView ?? view}
-              inDiff={presentPaths.has(viewer.path)}
+              inDiff={!viewer.rev && presentPaths.has(viewer.path)}
               isWide={isWide}
               active={
                 !searchOpen && !treeOpen && !sheet && !(drawerOpen && !isWide)
               }
-              comments={commentsByPath.get(viewer.path) ?? emptyComments}
+              comments={viewerComments}
               findRequest={viewerFind}
               onClose={() => closeViewer()}
               onShowChanges={() => void showInDiff(viewer.path, viewer.line)}

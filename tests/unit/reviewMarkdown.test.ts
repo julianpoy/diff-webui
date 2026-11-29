@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Review } from '../../src/shared/reviewState.ts';
+import type { Review, ReviewComment } from '../../src/shared/reviewState.ts';
 import {
   defaultInstructions,
   resolveInstructions,
@@ -11,21 +11,19 @@ import {
   suggestionBlock,
 } from '../../src/client/suggestion.ts';
 
-const review: Review = {
-  summary: '',
-  comments: [
-    {
-      id: 'one',
-      path: 'src/app.ts',
-      side: 'new',
-      start: 3,
-      end: 3,
-      body: 'Rename this.',
-      snippet: [{ marker: '+', text: 'const a = 1;' }],
-      createdAt: 1,
-    },
-  ],
+const renameComment: ReviewComment = {
+  id: 'one',
+  path: 'src/app.ts',
+  side: 'new',
+  start: 3,
+  end: 3,
+  body: 'Rename this.',
+  snippet: [{ marker: '+', text: 'const a = 1;' }],
+  createdAt: 1,
+  rev: null,
 };
+
+const review: Review = { summary: '', comments: [renameComment] };
 
 function markdown(instructions: string) {
   return reviewToMarkdown(review, {
@@ -111,6 +109,7 @@ describe('suggested changes', () => {
             body: 'Use b.\n```suggestion\nconst b = 1;\n```',
             snippet: [{ marker: '+', text: 'const a = 1;' }],
             createdAt: 1,
+            rev: null,
           },
         ],
       },
@@ -144,5 +143,27 @@ describe('outdated comments in the copied review', () => {
       '**Line 3, outdated: this code has changed since the comment was written, and the code below shows how it was**',
     );
     expect(text).toContain('+const a = 1;');
+  });
+});
+
+describe('comments on an older version', () => {
+  it('names the commit the lines belong to', () => {
+    const text = reviewToMarkdown(
+      {
+        summary: '',
+        comments: [{ ...renameComment, rev: 'a'.repeat(40) }],
+      },
+      {
+        branch: 'feat/x',
+        worktreeName: 'app',
+        comparison: 'All uncommitted changes',
+        languages: new Map(),
+        instructions: '',
+        outdated: new Set<string>(),
+      },
+    );
+    expect(text).toContain(
+      `**Line 3 in the file as it was at commit ${'a'.repeat(12)}**`,
+    );
   });
 });

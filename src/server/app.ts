@@ -8,7 +8,7 @@ import { csrf } from 'hono/csrf';
 import { HTTPException } from 'hono/http-exception';
 import { secureHeaders } from 'hono/secure-headers';
 import { ZodError } from 'zod';
-import { defaultLayers, diffEnds, parseLayers } from '../shared/layers.ts';
+import { defaultLayers, parseLayers } from '../shared/layers.ts';
 import {
   anchorRequestSchema,
   hunkStageRequestSchema,
@@ -18,6 +18,7 @@ import {
   type AnchorResponse,
   type BranchesResponse,
   type FileDiffResponse,
+  type HistoryResponse,
   type LinesResponse,
   type MetaResponse,
   type PathsResponse,
@@ -25,22 +26,22 @@ import {
   type StateResponse,
 } from '../shared/schema.ts';
 import {
-  assertListed,
+  checkRev,
   collect,
   contextLines,
   defaultBase,
   diffResponse,
   fileDiff,
   listBranches,
-  readSide,
+  readVersion,
   RequestError,
-  sideContext,
   sinceViewed,
   snapshotFiles,
   type DiffParams,
 } from './diff.ts';
 import { locateComments } from './anchors.ts';
 import { GitError } from './git.ts';
+import { fileHistory } from './history.ts';
 import { getPalette } from './highlight.ts';
 import { grepRepo, listPaths, searchDiff } from './search.ts';
 import type { StateStore } from './state.ts';
@@ -250,6 +251,14 @@ export function createApp(options: AppOptions) {
     return c.json(body);
   });
 
+  app.get('/api/history', async (c) => {
+    const body: HistoryResponse = await fileHistory(
+      await worktreeFrom(c),
+      requiredPath(c),
+    );
+    return c.json(body);
+  });
+
   app.get('/api/since-viewed', async (c) => {
     const params = await paramsFrom(c);
     const file = await sinceViewed(
@@ -272,7 +281,13 @@ export function createApp(options: AppOptions) {
     ) {
       throw new RequestError(400, 'Invalid range');
     }
-    const result = await contextLines(params, requiredPath(c), start, end);
+    const result = await contextLines(
+      params,
+      requiredPath(c),
+      start,
+      end,
+      c.req.query('rev') || null,
+    );
     const body: LinesResponse = { ...result, palette: getPalette() };
     return c.json(body);
   });
@@ -305,15 +320,11 @@ export function createApp(options: AppOptions) {
     const params = await paramsFrom(c);
     const path = requiredPath(c);
     const side = c.req.query('side') === 'old' ? 'old' : 'new';
-    const ends = diffEnds(params.layers);
-    const end =
-      side === 'old' ? (ends?.from ?? 'head') : (ends?.to ?? 'worktree');
-    if (end === 'worktree') await assertListed(params.cwd, path);
-    const content = await readSide(
-      params.cwd,
-      end,
+    const content = await readVersion(
+      params,
       path,
-      await sideContext(params),
+      side,
+      checkRev(c.req.query('rev') || null),
     );
     if (!content) throw new RequestError(404, 'Not found');
     const ext = path.slice(path.lastIndexOf('.') + 1).toLowerCase();

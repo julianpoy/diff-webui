@@ -482,3 +482,52 @@ test('closes the file tree with back', async ({ page }) => {
   await expect(page.getByRole('tree', { name: 'All files' })).toHaveCount(0);
   await expect(page.locator('.file').first()).toBeVisible();
 });
+
+test('opens a file at an older commit and comments on it', async ({ page }) => {
+  await openApp(page);
+  const url = new URL(page.url());
+  url.searchParams.set('file', 'src/utils/format.ts');
+  await page.goto(url.toString());
+  const viewer = page.locator('.viewer');
+  await expect(viewer.locator('.ln[data-line="5"]')).toContainText(
+    'export function percent',
+  );
+  await page.getByRole('button', { name: 'File history' }).click();
+  const panel = page.getByRole('dialog', { name: 'File history' });
+  await expect(panel.locator('.commit-subject')).toHaveText([
+    'Current version',
+    'feat: add percent formatter',
+    'initial commit',
+  ]);
+  await panel.getByRole('button', { name: /initial commit/ }).click();
+  await expect(panel).toHaveCount(0);
+  await expect(viewer.locator('.viewer-subtitle')).toContainText('At commit');
+  await expect(page).toHaveURL(/rev=[0-9a-f]{40}/);
+  await expect(viewer.locator('.ln[data-line="5"]')).toHaveCount(0);
+  await viewer.locator('.ln[data-line="1"] .gutter').tap();
+  await commentOnSelection(page);
+  await page.locator('.composer textarea').fill('This was wrong back then.');
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(viewer.locator('.comment-card')).toContainText(
+    'This was wrong back then.',
+  );
+  await page.getByRole('button', { name: 'Current version' }).click();
+  await expect(viewer.locator('.ln[data-line="5"]')).toContainText(
+    'export function percent',
+  );
+  await expect(viewer.locator('.comment-card')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/rev=/);
+  await page.getByRole('button', { name: 'Close file' }).click();
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await expect(page.locator('.review-line')).toHaveText(/^L1 @[0-9a-f]{7}$/);
+  await page.getByRole('button', { name: 'Markdown' }).click();
+  await expect(page.locator('.review-preview')).toContainText(
+    'in the file as it was at commit',
+  );
+  await page.getByRole('button', { name: 'Comments', exact: true }).click();
+  await page.locator('.review-item').click();
+  await expect(viewer.locator('.comment-card')).toContainText(
+    'This was wrong back then.',
+  );
+  await expect(page).toHaveURL(/rev=[0-9a-f]{40}/);
+});

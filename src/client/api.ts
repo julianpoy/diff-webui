@@ -10,6 +10,7 @@ import {
   fileDiffResponseSchema,
   fingerprintResponseSchema,
   grepResponseSchema,
+  historyResponseSchema,
   linesResponseSchema,
   metaResponseSchema,
   okResponseSchema,
@@ -125,10 +126,17 @@ export const api = {
     start: number,
     end: number,
     signal?: AbortSignal,
+    rev: string | null = null,
   ) =>
     request(
       linesResponseSchema,
-      `./api/lines?${viewQuery(view, { path, start: String(start), end: String(end) })}`,
+      `./api/lines?${viewQuery(view, { path, start: String(start), end: String(end), rev })}`,
+      { signal },
+    ),
+  history: (worktree: string, path: string, signal?: AbortSignal) =>
+    request(
+      historyResponseSchema,
+      `./api/history?${query({ wt: worktree, path })}`,
       { signal },
     ),
   anchors: (
@@ -178,7 +186,8 @@ export const api = {
     path: string,
     side: 'old' | 'new',
     version: string,
-  ) => `./api/blob?${viewQuery(view, { path, side, v: version })}`,
+    rev: string | null = null,
+  ) => `./api/blob?${viewQuery(view, { path, side, v: version, rev })}`,
   state: () => request(stateResponseSchema, './api/state'),
   saveState: (ops: ReviewOp[]) =>
     request(stateResponseSchema, './api/state', {

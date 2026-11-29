@@ -12,6 +12,7 @@ export interface ComposerState {
   editingId: string | null;
   initialBody: string;
   origin: 'diff' | 'viewer';
+  rev: string | null;
 }
 
 export function atFileLevel(

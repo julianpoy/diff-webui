@@ -1190,21 +1190,40 @@ export async function sideContext(params: DiffParams): Promise<SideContext> {
   return { base: start, head: tip };
 }
 
+export function checkRev(rev: string | null): string | null {
+  if (rev !== null && !shaPattern.test(rev))
+    throw new RequestError(400, 'Invalid commit');
+  return rev;
+}
+
+export async function readVersion(
+  params: DiffParams,
+  path: string,
+  side: 'old' | 'new',
+  rev: string | null,
+): Promise<Buffer | null> {
+  if (rev !== null)
+    return readSide(params.cwd, 'head', path, { base: null, head: rev });
+  const ends = diffEnds(params.layers);
+  const end =
+    side === 'old' ? (ends?.from ?? 'head') : (ends?.to ?? 'worktree');
+  if (end === 'worktree') await assertListed(params.cwd, path);
+  return readSide(params.cwd, end, path, await sideContext(params));
+}
+
 export async function contextLines(
   params: DiffParams,
   path: string,
   start: number,
   end: number,
+  rev: string | null = null,
 ): Promise<{
   start: number;
   lines: Segment[][];
   total: number;
   lang: string | null;
 }> {
-  const ctx = await sideContext(params);
-  const toEnd = diffEnds(params.layers)?.to ?? 'worktree';
-  if (toEnd === 'worktree') await assertListed(params.cwd, path);
-  const content = await readSide(params.cwd, toEnd, path, ctx);
+  const content = await readVersion(params, path, 'new', checkRev(rev));
   if (!content) throw new RequestError(404, 'File not found');
   if (content.subarray(0, 8000).includes(0))
     throw new RequestError(415, 'Binary file');

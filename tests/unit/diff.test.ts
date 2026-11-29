@@ -14,6 +14,7 @@ import {
   snapshotFiles,
 } from '../../src/server/diff.ts';
 import { locateComments, locateLines } from '../../src/server/anchors.ts';
+import { fileHistory, parseHistory } from '../../src/server/history.ts';
 import { stageHunk, stagePaths } from '../../src/server/stage.ts';
 import { makeRepo } from '../fixtures/makeRepo.ts';
 
@@ -472,5 +473,65 @@ describe('comment anchors', () => {
       gone: null,
       missing: null,
     });
+  });
+});
+
+describe('file history', () => {
+  it('lists the commits that changed a file, newest first', async () => {
+    const history = await fileHistory(repo, 'src/utils/format.ts');
+    expect(history.truncated).toBe(false);
+    expect(history.commits.map((commit) => commit.subject)).toEqual([
+      'feat: add percent formatter',
+      'initial commit',
+    ]);
+    expect(history.commits[0]?.path).toBe('src/utils/format.ts');
+    expect(history.commits[0]?.sha).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  it('reads the file as it was at a commit', async () => {
+    const history = await fileHistory(repo, 'src/utils/format.ts');
+    const oldest = history.commits[1]?.sha ?? '';
+    const now = await contextLines(
+      params(['unstaged']),
+      'src/utils/format.ts',
+      1,
+      100,
+    );
+    const then = await contextLines(
+      params(['unstaged']),
+      'src/utils/format.ts',
+      1,
+      100,
+      oldest,
+    );
+    expect(then.total).toBeLessThan(now.total);
+    await expect(
+      contextLines(params(['unstaged']), 'src/utils/format.ts', 1, 2, 'HEAD'),
+    ).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('keeps the old name of a renamed file and skips deletions', () => {
+    const sha = (digit: string) => digit.repeat(40);
+    const out = [
+      `\x1e${sha('a')}\x1fmove it\x1fAda\x1f2026-01-02T00:00:00Z\0\nR100\0old.ts\0new.ts\0`,
+      `\x1e${sha('b')}\x1fdrop it\x1fAda\x1f2026-01-01T12:00:00Z\0\nD\0old.ts\0`,
+      `\x1e${sha('c')}\x1fadd it\x1fAda\x1f2026-01-01T00:00:00Z\0\nA\0old.ts\0`,
+    ].join('');
+    expect(parseHistory(out)).toEqual([
+      {
+        sha: sha('a'),
+        subject: 'move it',
+        author: 'Ada',
+        date: '2026-01-02T00:00:00Z',
+        path: 'new.ts',
+      },
+      {
+        sha: sha('c'),
+        subject: 'add it',
+        author: 'Ada',
+        date: '2026-01-01T00:00:00Z',
+        path: 'old.ts',
+      },
+    ]);
   });
 });

@@ -265,6 +265,21 @@ export type Anchors = z.infer<typeof anchorsSchema>;
 export const anchorResponseSchema = z.object({ anchors: anchorsSchema });
 export type AnchorResponse = z.infer<typeof anchorResponseSchema>;
 
+export const historyCommitSchema = z.object({
+  sha: z.string(),
+  subject: z.string(),
+  author: z.string(),
+  date: z.string(),
+  path: z.string(),
+});
+export type HistoryCommit = z.infer<typeof historyCommitSchema>;
+
+export const historyResponseSchema = z.object({
+  commits: z.array(historyCommitSchema),
+  truncated: z.boolean(),
+});
+export type HistoryResponse = z.infer<typeof historyResponseSchema>;
+
 export const okResponseSchema = z.object({ ok: z.literal(true) });
 
 export const errorResponseSchema = z.object({ error: z.string() });

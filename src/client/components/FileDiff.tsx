@@ -422,6 +422,7 @@ export const FileDiff = memo(function FileDiff({
           editingId: null,
           initialBody: '',
           origin: 'diff',
+          rev: null,
         });
       },
     },

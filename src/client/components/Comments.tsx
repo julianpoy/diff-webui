@@ -213,6 +213,7 @@ export function CommentCard({
               editingId: comment.id,
               initialBody: comment.body,
               origin,
+              rev: comment.rev,
             })
           }
         >
