@@ -83,7 +83,9 @@ import {
 } from './scrollAnchor.ts';
 import {
   addComment,
+  noticeStateVersion,
   setViewed,
+  startSync,
   updateComment,
   useReview,
   useViewed,
@@ -335,6 +337,12 @@ export function App() {
     void start();
   }, [start]);
 
+  const persist = meta?.persist ?? null;
+  useEffect(() => {
+    if (persist === null) return;
+    void startSync(persist, (message) => toast(message, 'error'));
+  }, [persist]);
+
   useEffect(() => {
     if ('scrollRestoration' in window.history)
       window.history.scrollRestoration = 'manual';
@@ -458,7 +466,9 @@ export function App() {
         return;
       try {
         const result = await api.fingerprint(viewRef.current);
-        if (cancelled || result.fingerprint === fingerprint) return;
+        if (cancelled) return;
+        void noticeStateVersion(result.stateVersion);
+        if (result.fingerprint === fingerprint) return;
         if (
           settings.autoRefresh &&
           autoAttempted.current !== result.fingerprint

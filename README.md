@@ -62,8 +62,9 @@ git push origin v0.2.0
 | `-p, --port <port>` | `4141`      | Port to listen on.                                            |
 | `-H, --host <host>` | `127.0.0.1` | Interface to bind. Use `0.0.0.0` to listen on all interfaces. |
 | `--allow-staging`   | off         | Allow stage and unstage of files and hunks from the UI.       |
+| `--no-persist`      | off         | Keep comments and viewed marks in each browser only.          |
 
-The server has no auth of its own. Without `--allow-staging` it only runs read-only git commands.
+The server has no auth of its own. Without `--allow-staging` it only runs read-only git commands. The only file it writes is its saved review state in `.git/diff-webui/state.json` (see below), and `--no-persist` turns that off too.
 
 ## Features
 
@@ -119,5 +120,6 @@ The end to end tests need a Playwright browser: `pnpm exec playwright install ch
 
 - `src/server` is a small Hono server that runs on Node's built-in TypeScript support. It runs `git` with `GIT_OPTIONAL_LOCKS=0`, so reads never fight with git commands that Claude runs at the same time.
 - `src/server/parse.ts` parses unified diffs. Untracked files are read from disk and turned into new file diffs.
-- `src/client` is a React app built with Vite. Viewed state, comments and settings are saved in `localStorage`.
+- `src/client` is a React app built with Vite. Settings and unsent comment drafts stay in the browser's `localStorage`.
+- Comments, the review summary and viewed marks are saved by the server in `.git/diff-webui/state.json`. The file is in the repo's shared git folder, so all worktrees use the same file, git never tracks it, and every device that opens the server sees the same review. Changes show on other devices within a few seconds. Comments saved in a browser by an older version move to the server the first time the page loads. With `--no-persist` they stay in each browser as before.
 - `src/shared` holds the zod schemas that both sides use to check the API data.

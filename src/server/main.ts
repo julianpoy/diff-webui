@@ -7,6 +7,7 @@ import { parseArgs } from 'node:util';
 import { serve } from '@hono/node-server';
 import { createApp, type ClientSource } from './app.ts';
 import { gitMaybe } from './git.ts';
+import { StateStore, stateFileFor } from './state.ts';
 import { WorktreeRegistry } from './worktrees.ts';
 
 function embeddedClient(): ClientSource {
@@ -38,6 +39,7 @@ Options:
   -p, --port <port>     Port to listen on (default 4141)
   -H, --host <host>     Host to bind (default 127.0.0.1)
       --allow-staging   Enable stage and unstage actions in the UI
+      --no-persist      Keep comments and viewed marks in each browser only
   -h, --help            Show this help
 `;
 
@@ -50,6 +52,7 @@ async function main() {
       'allow-staging': { type: 'boolean', default: false },
       'client-dir': { type: 'string' },
       'no-client': { type: 'boolean', default: false },
+      'no-persist': { type: 'boolean', default: false },
       help: { type: 'boolean', short: 'h', default: false },
     },
   });
@@ -85,11 +88,16 @@ async function main() {
       ? embeddedClient()
       : diskClient(values['client-dir']);
 
+  const state = values['no-persist']
+    ? null
+    : new StateStore(await stateFileFor(launchPath));
+
   const registry = new WorktreeRegistry(launchPath, launchPath);
   const worktrees = await registry.list(false);
   const app = createApp({
     registry,
     allowStaging: values['allow-staging'],
+    state,
     client,
     port,
   });
@@ -101,6 +109,7 @@ async function main() {
         `diff-webui serving ${launchPath}`,
         `  worktrees: ${worktrees.length}`,
         `  staging:   ${values['allow-staging'] ? 'enabled' : 'disabled'}`,
+        `  saving:    ${state ? state.path : 'in each browser only'}`,
         `  url:       http://${shownHost}:${info.port}`,
         '',
       ].join('\n'),

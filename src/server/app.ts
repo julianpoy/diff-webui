@@ -12,11 +12,13 @@ import { defaultLayers, diffEnds, parseLayers } from '../shared/layers.ts';
 import {
   hunkStageRequestSchema,
   stageRequestSchema,
+  stateRequestSchema,
   type BranchesResponse,
   type FileDiffResponse,
   type LinesResponse,
   type MetaResponse,
   type PathsResponse,
+  type StateResponse,
 } from '../shared/schema.ts';
 import {
   assertListed,
@@ -34,12 +36,14 @@ import {
 import { GitError } from './git.ts';
 import { getPalette } from './highlight.ts';
 import { grepRepo, listPaths, searchDiff } from './search.ts';
+import type { StateStore } from './state.ts';
 import { stageHunk, stagePaths } from './stage.ts';
 import type { WorktreeRegistry } from './worktrees.ts';
 
 export interface AppOptions {
   registry: WorktreeRegistry;
   allowStaging: boolean;
+  state: StateStore | null;
   client: ClientSource | null;
   port: number;
 }
@@ -165,7 +169,25 @@ export function createApp(options: AppOptions) {
       defaultWorktree: registry.launchPath,
       worktrees,
       allowStaging: options.allowStaging,
+      persist: options.state !== null,
     };
+    return c.json(body);
+  });
+
+  function stateStore(): StateStore {
+    if (!options.state)
+      throw new RequestError(404, 'Saving is turned off on this server');
+    return options.state;
+  }
+
+  app.get('/api/state', async (c) => {
+    const body: StateResponse = await stateStore().read();
+    return c.json(body);
+  });
+
+  app.post('/api/state', async (c) => {
+    const request = stateRequestSchema.parse(await c.req.json());
+    const body: StateResponse = await stateStore().apply(request.ops);
     return c.json(body);
   });
 
@@ -185,7 +207,11 @@ export function createApp(options: AppOptions) {
 
   app.get('/api/fingerprint', async (c) => {
     const collected = await collect(await paramsFrom(c), null);
-    return c.json({ fingerprint: collected.fingerprint });
+    const saved = options.state ? await options.state.read() : null;
+    return c.json({
+      fingerprint: collected.fingerprint,
+      stateVersion: saved ? saved.version : null,
+    });
   });
 
   app.get('/api/file', async (c) => {

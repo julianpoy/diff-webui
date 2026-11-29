@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import { serializeLayers } from '../shared/layers.ts';
+import type { ReviewOp } from '../shared/reviewState.ts';
 import {
   branchesResponseSchema,
   diffResponseSchema,
@@ -12,6 +13,7 @@ import {
   metaResponseSchema,
   okResponseSchema,
   pathsResponseSchema,
+  stateResponseSchema,
   type CommitRange,
   type HunkStageRequest,
   type Layer,
@@ -151,6 +153,13 @@ export const api = {
     side: 'old' | 'new',
     version: string,
   ) => `./api/blob?${viewQuery(view, { path, side, v: version })}`,
+  state: () => request(stateResponseSchema, './api/state'),
+  saveState: (ops: ReviewOp[]) =>
+    request(stateResponseSchema, './api/state', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ops }),
+    }),
   stage: (body: StageRequest) =>
     request(okResponseSchema, './api/stage', {
       method: 'POST',

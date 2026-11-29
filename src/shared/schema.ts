@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { reviewOpSchema, reviewStateSchema } from './reviewState.ts';
 
 export const layerSchema = z.enum([
   'commits',
@@ -115,7 +116,19 @@ export type FileDiffResponse = z.infer<typeof fileDiffResponseSchema>;
 
 export const fingerprintResponseSchema = z.object({
   fingerprint: z.string(),
+  stateVersion: z.number().nullable(),
 });
+
+export const stateResponseSchema = z.object({
+  version: z.number(),
+  state: reviewStateSchema,
+});
+export type StateResponse = z.infer<typeof stateResponseSchema>;
+
+export const stateRequestSchema = z.object({
+  ops: z.array(reviewOpSchema).min(1).max(5000),
+});
+export type StateRequest = z.infer<typeof stateRequestSchema>;
 
 export const linesResponseSchema = z.object({
   start: z.number(),
@@ -182,6 +195,7 @@ export const metaResponseSchema = z.object({
   defaultWorktree: z.string(),
   worktrees: z.array(worktreeSchema),
   allowStaging: z.boolean(),
+  persist: z.boolean(),
 });
 export type MetaResponse = z.infer<typeof metaResponseSchema>;
 

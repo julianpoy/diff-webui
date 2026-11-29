@@ -1,0 +1,187 @@
+import { existsSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  applyOp,
+  emptyState,
+  opsFromState,
+  type ReviewComment,
+} from '../../src/shared/reviewState.ts';
+import { StateStore, stateFileFor } from '../../src/server/state.ts';
+import { makeRepo } from '../fixtures/makeRepo.ts';
+
+function comment(id: string, body = 'Looks off'): ReviewComment {
+  return {
+    id,
+    path: 'src/app.ts',
+    side: 'new',
+    start: 3,
+    end: 4,
+    body,
+    snippet: [{ marker: '+', text: 'const answer = 42;' }],
+    createdAt: 1,
+  };
+}
+
+function tempFile(): string {
+  return join(mkdtempSync(join(tmpdir(), 'diff-webui-state-')), 'state.json');
+}
+
+describe('applyOp', () => {
+  it('adds, edits and deletes comments', () => {
+    let state = applyOp(emptyState, {
+      type: 'addComment',
+      scope: 'repo|/a',
+      comment: comment('one'),
+    });
+    expect(
+      applyOp(state, {
+        type: 'addComment',
+        scope: 'repo|/a',
+        comment: comment('one', 'again'),
+      }),
+    ).toBe(state);
+    state = applyOp(state, {
+      type: 'updateComment',
+      scope: 'repo|/a',
+      id: 'one',
+      body: 'Edited',
+    });
+    expect(state.reviews['repo|/a']?.comments[0]?.body).toBe('Edited');
+    state = applyOp(state, {
+      type: 'deleteComment',
+      scope: 'repo|/a',
+      id: 'one',
+    });
+    expect(state.reviews).toEqual({});
+  });
+
+  it('keeps scopes apart and leaves untouched scopes as they were', () => {
+    const first = applyOp(emptyState, {
+      type: 'addComment',
+      scope: 'repo|/a',
+      comment: comment('one'),
+    });
+    const second = applyOp(first, {
+      type: 'setSummary',
+      scope: 'repo|/b',
+      summary: 'Ship it',
+    });
+    expect(second.reviews['repo|/a']).toBe(first.reviews['repo|/a']);
+    expect(second.reviews['repo|/b']?.summary).toBe('Ship it');
+    const cleared = applyOp(second, { type: 'clearReview', scope: 'repo|/b' });
+    expect(Object.keys(cleared.reviews)).toEqual(['repo|/a']);
+  });
+
+  it('sets and clears viewed marks', () => {
+    let state = applyOp(emptyState, {
+      type: 'setViewed',
+      scope: 'view',
+      entries: [
+        ['a.ts', 'h1'],
+        ['b.ts', 'h2'],
+      ],
+    });
+    expect(state.viewed['view']).toEqual({ 'a.ts': 'h1', 'b.ts': 'h2' });
+    expect(
+      applyOp(state, {
+        type: 'setViewed',
+        scope: 'view',
+        entries: [['a.ts', 'h1']],
+      }),
+    ).toBe(state);
+    state = applyOp(state, {
+      type: 'setViewed',
+      scope: 'view',
+      entries: [
+        ['a.ts', null],
+        ['b.ts', null],
+      ],
+    });
+    expect(state.viewed).toEqual({});
+  });
+
+  it('rebuilds a state from its own ops', () => {
+    const state = applyOp(
+      applyOp(emptyState, {
+        type: 'addComment',
+        scope: 'repo|/a',
+        comment: comment('one'),
+      }),
+      { type: 'setViewed', scope: 'view', entries: [['a.ts', 'h1']] },
+    );
+    expect(opsFromState(state).reduce(applyOp, emptyState)).toEqual(state);
+  });
+});
+
+describe('StateStore', () => {
+  it('saves changes to disk and reads them back in a new process', async () => {
+    const path = tempFile();
+    const store = new StateStore(path);
+    expect(await store.read()).toEqual({ version: 0, state: emptyState });
+    const saved = await store.apply([
+      { type: 'addComment', scope: 'repo|/a', comment: comment('one') },
+    ]);
+    expect(saved.version).toBe(1);
+    const again = await new StateStore(path).read();
+    expect(again).toEqual(saved);
+  });
+
+  it('does not write when nothing changes', async () => {
+    const path = tempFile();
+    const store = new StateStore(path);
+    await store.apply([{ type: 'deleteComment', scope: 'x', id: 'none' }]);
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('applies changes from two writers in order', async () => {
+    const path = tempFile();
+    const first = new StateStore(path);
+    const second = new StateStore(path);
+    await first.apply([
+      { type: 'addComment', scope: 's', comment: comment('one') },
+    ]);
+    await second.apply([
+      { type: 'addComment', scope: 's', comment: comment('two') },
+    ]);
+    const result = await first.apply([
+      { type: 'addComment', scope: 's', comment: comment('three') },
+    ]);
+    expect(result.version).toBe(3);
+    expect(
+      result.state.reviews['s']?.comments.map((entry) => entry.id),
+    ).toEqual(['one', 'two', 'three']);
+  });
+
+  it('keeps a broken file aside and starts again', async () => {
+    const path = tempFile();
+    writeFileSync(path, '{ not json');
+    const store = new StateStore(path);
+    expect((await store.read()).state).toEqual(emptyState);
+    const folder = join(path, '..');
+    expect(
+      readdirSync(folder).some((name) => name.startsWith('state.json.bad-')),
+    ).toBe(true);
+    await store.apply([
+      { type: 'setSummary', scope: 's', summary: 'Fresh start' },
+    ]);
+    expect(
+      (await new StateStore(path).read()).state.reviews['s']?.summary,
+    ).toBe('Fresh start');
+  });
+});
+
+describe('stateFileFor', () => {
+  let paths: { repo: string; worktree: string } = { repo: '', worktree: '' };
+
+  beforeAll(() => {
+    paths = makeRepo(resolve('.tmp/unit-state'));
+  });
+
+  it('uses the shared git folder for every worktree', async () => {
+    const main = await stateFileFor(paths.repo);
+    expect(main).toBe(join(paths.repo, '.git', 'diff-webui', 'state.json'));
+    expect(await stateFileFor(paths.worktree)).toBe(main);
+  });
+});
