@@ -27,7 +27,7 @@ import {
   type ReviewComment,
   type SnippetLine,
 } from '../state/review.ts';
-import { AddButton, canHover } from './AddButton.tsx';
+import { AddButton, hoverHandlers } from './AddButton.tsx';
 import { Code } from './Code.tsx';
 import { CommentThread } from './Comments.tsx';
 import { toast } from './Toasts.tsx';
@@ -114,8 +114,7 @@ const LineView = memo(function LineView({
       className={`ln ${kindClass}${row.expanded ? ' ln-expanded' : ''}${selected ? ' ln-selected' : ''}`}
       data-side={anchor?.side}
       data-line={anchor?.line}
-      onMouseEnter={canHover ? () => setHover(true) : undefined}
-      onMouseLeave={canHover ? () => setHover(false) : undefined}
+      {...hoverHandlers(setHover)}
     >
       {showBoth ? (
         <>

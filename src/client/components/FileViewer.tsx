@@ -33,7 +33,7 @@ import {
   type ReviewComment,
   type SnippetLine,
 } from '../state/review.ts';
-import { AddButton, canHover } from './AddButton.tsx';
+import { AddButton, hoverHandlers } from './AddButton.tsx';
 import { Code } from './Code.tsx';
 import { CommentThread } from './Comments.tsx';
 import { FindBar } from './FindBar.tsx';
@@ -183,8 +183,7 @@ const ViewerLine = memo(function ViewerLine({
       className={`ln ln-ctx${selected ? ' ln-selected' : ''}${target ? ' ln-target' : ''}`}
       data-side="new"
       data-line={number}
-      onMouseEnter={canHover ? () => setHover(true) : undefined}
-      onMouseLeave={canHover ? () => setHover(false) : undefined}
+      {...hoverHandlers(setHover)}
     >
       <span
         className={`gutter${commented ? ' has-comment' : ''}`}

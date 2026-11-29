@@ -1,8 +1,14 @@
 import { Plus } from 'lucide-react';
+import type { PointerEvent } from 'react';
 
-export const canHover =
-  typeof window !== 'undefined' &&
-  window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+export function hoverHandlers(setHover: (value: boolean) => void) {
+  return {
+    onPointerEnter: (event: PointerEvent) => {
+      if (event.pointerType !== 'touch') setHover(true);
+    },
+    onPointerLeave: () => setHover(false),
+  };
+}
 
 export function AddButton({ selection }: { selection: boolean }) {
   return (
