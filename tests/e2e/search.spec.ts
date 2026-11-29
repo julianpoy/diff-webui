@@ -230,9 +230,12 @@ test('marks files in the diff in repo search results', async ({ page }) => {
     .getByRole('searchbox', { name: 'Search text in the repo' })
     .fill('Timeout');
   await expect(page.locator('.result-row')).toHaveCount(2);
-  await expect(page.locator('.result-file')).toHaveText([
-    'src/timers.tschanged',
-  ]);
+  const header = page.locator('.result-file');
+  await expect(header).toHaveCount(1);
+  await expect(header).toContainText('src/timers.ts');
+  await expect(header.locator('.stat-add')).toHaveText('+2');
+  await expect(header.locator('.stat-del')).toHaveText('−1');
+  await expect(header.locator('.file-row-viewed')).toHaveCount(1);
   await page.getByRole('button', { name: 'Close search' }).click();
   await expect(page.locator('.search-overlay')).toHaveCount(0);
 });
@@ -411,4 +414,71 @@ test('settles on the last match when stepping quickly', async ({ page }) => {
   await page.waitForTimeout(500);
   expect(await page.evaluate(() => window.scrollY)).toBe(settled);
   await expect(current).toBeInViewport();
+});
+
+test('opens the file tree at the current file', async ({ page }) => {
+  await openApp(page);
+  await fileSection(page, 'README.md').locator('.viewed-toggle').click();
+  await fileSection(page, 'src/timers.ts')
+    .locator('.file-header')
+    .scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: 'All files' }).click();
+  const tree = page.getByRole('tree', { name: 'All files' });
+  await expect(tree).toBeVisible();
+  const current = tree.locator('.tree-row[aria-current="true"]');
+  await expect(current).toContainText('timers.ts');
+  await expect(current).toBeFocused();
+  await expect(current.locator('.stat-add')).toHaveText('+2');
+  await expect(
+    tree.getByRole('treeitem', { name: /^src/ }).first(),
+  ).toHaveAttribute('aria-expanded', 'true');
+  await expect(
+    tree
+      .getByRole('treeitem', { name: /^src/ })
+      .first()
+      .locator('.tree-changed'),
+  ).toHaveText('8');
+  await expect(
+    tree
+      .locator('.tree-row', { hasText: 'README.md' })
+      .locator('.file-row-viewed'),
+  ).toHaveClass(/viewed/);
+  await expect(
+    tree.locator('.tree-row', { hasText: '.gitignore' }).locator('.stat-add'),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close file tree' }).click();
+  await expect(tree).toHaveCount(0);
+});
+
+test('opens files from the tree', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('button', { name: 'All files' }).click();
+  const tree = page.getByRole('tree', { name: 'All files' });
+  const src = tree.getByRole('treeitem', { name: /^src/ }).first();
+  if ((await src.getAttribute('aria-expanded')) === 'false') await src.click();
+  await tree.getByRole('treeitem', { name: /^utils/ }).click();
+  await tree.getByRole('treeitem', { name: /^format\.ts/ }).click();
+  await expect(tree).toHaveCount(0);
+  await expect(page.locator('.viewer-subtitle')).toContainText(
+    'Not in this diff',
+  );
+  await page.goBack();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(tree).toHaveCount(0);
+  await page.getByRole('button', { name: 'All files' }).click();
+  if ((await src.getAttribute('aria-expanded')) === 'false') await src.click();
+  await tree.getByRole('treeitem', { name: /server\.ts/ }).click();
+  await expect(tree).toHaveCount(0);
+  await expect(
+    fileSection(page, 'src/server.ts').locator('.file-header'),
+  ).toBeInViewport();
+});
+
+test('closes the file tree with back', async ({ page }) => {
+  await openApp(page);
+  await page.getByRole('button', { name: 'All files' }).click();
+  await expect(page.getByRole('tree', { name: 'All files' })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole('tree', { name: 'All files' })).toHaveCount(0);
+  await expect(page.locator('.file').first()).toBeVisible();
 });

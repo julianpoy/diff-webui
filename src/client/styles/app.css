@@ -2993,12 +2993,6 @@ mark.find-hit.find-current {
   flex: none;
 }
 
-.result-file .badge {
-  flex: none;
-  padding: 0 6px;
-  font-size: 11px;
-}
-
 .result-row {
   display: flex;
   gap: 10px;
@@ -3141,4 +3135,129 @@ mark.find-hit.find-current {
 .filter-box:focus-within {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent);
+}
+
+.tree-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  background: var(--bg);
+}
+
+.tree-overlay.wide {
+  background: rgba(1, 4, 9, 0.35);
+}
+
+.tree-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: var(--safe-top);
+  background: var(--bg);
+}
+
+.tree-overlay.wide .tree-panel {
+  flex: none;
+  width: min(480px, 92vw);
+  padding-top: 0;
+  border-right: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+}
+
+.tree-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+  height: var(--topbar-h);
+  padding: 0 calc(6px + var(--safe-right)) 0 calc(16px + var(--safe-left));
+  border-bottom: 1px solid var(--border);
+}
+
+.tree-title {
+  flex: 1;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tree-list {
+  flex: 1;
+  min-height: 0;
+  padding: 4px 0 calc(16px + var(--safe-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px calc(12px + var(--safe-right)) 4px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tree-row svg {
+  flex: none;
+}
+
+.tree-row:focus-visible {
+  outline: none;
+}
+
+.tree-row.focused {
+  background: var(--accent-subtle);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+@media (hover: hover) {
+  .tree-row:hover {
+    background: var(--bg-hover);
+  }
+
+  .tree-row.focused:hover {
+    background: var(--accent-subtle);
+  }
+}
+
+.tree-row.current .tree-name {
+  font-weight: 600;
+}
+
+.tree-row.viewed .tree-name {
+  color: var(--fg-muted);
+}
+
+.tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-spacer {
+  flex: none;
+  width: 14px;
+}
+
+.tree-changed {
+  flex: none;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--bg-muted);
+  color: var(--attention);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: center;
 }

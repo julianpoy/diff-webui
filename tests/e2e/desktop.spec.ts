@@ -425,3 +425,76 @@ test('drags line numbers in the file viewer', async ({ page }) => {
     'Comment on lines 1 to 3',
   );
 });
+
+test('moves through the file tree with vim keys and arrow keys', async ({
+  page,
+}) => {
+  await openApp(page);
+  await page.locator('.drawer .file-row', { hasText: 'timers.ts' }).click();
+  await expect(page.locator('.drawer .file-row.active')).toContainText(
+    'timers.ts',
+  );
+  await page.keyboard.press(' ');
+  await page.keyboard.press('t');
+  const tree = page.getByRole('tree', { name: 'All files' });
+  const focused = tree.locator('.tree-row.focused');
+  await expect(focused).toBeFocused();
+  const start = (await focused.textContent()) ?? '';
+  await page.keyboard.press('j');
+  await expect(focused).not.toHaveText(start);
+  await page.keyboard.press('ArrowUp');
+  await expect(focused).toHaveText(start);
+  await page.keyboard.press('h');
+  await expect(focused).toContainText('src');
+  await page.keyboard.press('ArrowLeft');
+  await expect(focused).toHaveAttribute('aria-expanded', 'false');
+  await page.keyboard.press('l');
+  await expect(focused).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('ArrowRight');
+  await expect(focused).toContainText('modern');
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
+  await expect(focused).toContainText('new-name.ts');
+  await page.keyboard.press('Enter');
+  await expect(tree).toHaveCount(0);
+  await expect(
+    fileSection(page, 'src/modern/new-name.ts').locator('.file-header'),
+  ).toBeInViewport();
+  await page.keyboard.press('ControlOrMeta+Shift+E');
+  await expect(tree).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(tree).toHaveCount(0);
+});
+
+test('offers regular shortcuts next to the vim ones', async ({ page }) => {
+  await openApp(page);
+  await focusPage(page);
+  await page.keyboard.press('ControlOrMeta+Shift+F');
+  await expect(
+    page.getByRole('searchbox', { name: 'Search text in the repo' }),
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('ControlOrMeta+p');
+  await expect(page.locator('#file-filter')).toBeFocused();
+  await focusPage(page);
+  const active = page.locator('.drawer .file-row.active');
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(active).toContainText('models.py');
+  await page.keyboard.press('Alt+ArrowDown');
+  await expect(active).toContainText('icon.svg');
+  await page.keyboard.press('Alt+ArrowUp');
+  await expect(active).toContainText('models.py');
+  await page.keyboard.press('ControlOrMeta+f');
+  await page.getByRole('searchbox', { name: 'Find in diff' }).fill('retries');
+  const count = page.locator('.find-bar .find-count');
+  await expect(count).toHaveText('1 of 2');
+  await focusPage(page);
+  await page.keyboard.press('F3');
+  await expect(count).toHaveText('2 of 2');
+  await page.keyboard.press('Shift+F3');
+  await expect(count).toHaveText('1 of 2');
+  await page.keyboard.press('ControlOrMeta+g');
+  await expect(count).toHaveText('2 of 2');
+  await page.keyboard.press('ControlOrMeta+Shift+G');
+  await expect(count).toHaveText('1 of 2');
+});

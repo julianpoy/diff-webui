@@ -1,12 +1,10 @@
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   FileText,
   Folder,
   FolderTree,
   List,
-  MessageSquare,
   Search,
   X,
 } from 'lucide-react';
@@ -14,6 +12,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { DiffFile } from '../../shared/schema.ts';
 import { matcher } from '../../shared/search.ts';
 import { updateSettings, useSettings } from '../state/settings.ts';
+import { FileBadges } from './FileBadges.tsx';
 import type { ViewedState } from './FileDiff.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 
@@ -193,29 +192,7 @@ function FileRow({
             </span>
           ) : null}
         </span>
-        {comments > 0 ? (
-          <span
-            className="file-row-comments"
-            aria-label={`${comments} comments`}
-          >
-            <MessageSquare size={12} />
-            {comments}
-          </span>
-        ) : null}
-        <span className="file-row-stats">
-          {file.additions > 0 ? (
-            <span className="stat-add">+{file.additions.toLocaleString()}</span>
-          ) : null}
-          {file.deletions > 0 ? (
-            <span className="stat-del">−{file.deletions.toLocaleString()}</span>
-          ) : null}
-        </span>
-        <span
-          className={`file-row-viewed ${state}`}
-          aria-label={state === 'viewed' ? 'Viewed' : undefined}
-        >
-          {state === 'viewed' ? <Check size={14} /> : null}
-        </span>
+        <FileBadges file={file} viewed={state} comments={comments} />
       </button>
     </li>
   );

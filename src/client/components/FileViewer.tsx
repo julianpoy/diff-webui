@@ -1,4 +1,11 @@
-import { Copy, Diff, Menu as MenuIcon, Search, X } from 'lucide-react';
+import {
+  Copy,
+  Diff,
+  FolderTree,
+  Menu as MenuIcon,
+  Search,
+  X,
+} from 'lucide-react';
 import {
   Fragment,
   memo,
@@ -224,6 +231,7 @@ interface FileViewerProps {
   onClose: () => void;
   onShowChanges: () => void;
   onOpenDrawer: () => void;
+  onOpenTree: () => void;
   onLang: (path: string, lang: string | null) => void;
 }
 
@@ -422,14 +430,17 @@ export function FileViewer(props: FileViewerProps) {
         event.target instanceof HTMLElement &&
         (event.target.isContentEditable ||
           ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName));
-      if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === 'f'
-      ) {
+      const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+      const letter = event.key.toLowerCase();
+      if (command && !event.shiftKey && letter === 'f') {
         event.preventDefault();
         openFind(selectedText());
+        return;
+      }
+      if ((command && letter === 'g') || event.key === 'F3') {
+        event.preventDefault();
+        if (findOpen && query) step(event.shiftKey ? -1 : 1);
+        else if (!event.shiftKey) openFind(selectedText());
         return;
       }
       if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
@@ -653,6 +664,15 @@ export function FileViewer(props: FileViewerProps) {
             </span>
           </div>
           <div className="viewer-tools">
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="All files"
+              title="All files"
+              onClick={props.onOpenTree}
+            >
+              <FolderTree size={20} />
+            </button>
             <button
               type="button"
               className="icon-button"

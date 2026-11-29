@@ -12,13 +12,15 @@ import {
 import type { GrepMatch } from '../../shared/schema.ts';
 import { matcher, type Matcher } from '../../shared/search.ts';
 import { api, ApiError, type ViewParams } from '../api.ts';
+import { FileBadges, type PathInfo } from './FileBadges.tsx';
 import { FilePreview } from './FileViewer.tsx';
+import { StatusIcon } from './StatusIcon.tsx';
 
 interface RepoSearchProps {
   view: ViewParams;
   initialQuery: string;
   isWide: boolean;
-  changedPaths: Set<string>;
+  info: (path: string) => PathInfo;
   onOpen: (path: string, line: number) => void;
   onClose: () => void;
 }
@@ -52,6 +54,33 @@ function splitPath(path: string): [string, string] {
   return slash === -1
     ? ['', path]
     : [path.slice(0, slash + 1), path.slice(slash + 1)];
+}
+
+function ResultHeader({
+  path,
+  info,
+}: {
+  path: string;
+  info: (path: string) => PathInfo;
+}) {
+  const [dir, name] = splitPath(path);
+  const details = info(path);
+  return (
+    <div className="result-file" title={path}>
+      {details.file ? (
+        <StatusIcon status={details.file.status} size={14} />
+      ) : null}
+      <span className="result-path">
+        {dir ? <span className="path-dir">{dir}</span> : null}
+        <span className="path-name">{name}</span>
+      </span>
+      <FileBadges
+        file={details.file}
+        viewed={details.viewed}
+        comments={details.comments}
+      />
+    </div>
+  );
 }
 
 export function RepoSearch(props: RepoSearchProps) {
@@ -193,19 +222,10 @@ export function RepoSearch(props: RepoSearchProps) {
             {matches.map((match, index) => {
               const header = match.path !== previous;
               previous = match.path;
-              const [dir, name] = splitPath(match.path);
               return (
                 <Fragment key={`${match.path}:${match.line}:${index}`}>
                   {header ? (
-                    <div className="result-file" title={match.path}>
-                      <span className="result-path">
-                        {dir ? <span className="path-dir">{dir}</span> : null}
-                        <span className="path-name">{name}</span>
-                      </span>
-                      {props.changedPaths.has(match.path) ? (
-                        <span className="badge">changed</span>
-                      ) : null}
-                    </div>
+                    <ResultHeader path={match.path} info={props.info} />
                   ) : null}
                   <button
                     type="button"

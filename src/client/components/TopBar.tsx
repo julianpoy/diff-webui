@@ -1,5 +1,6 @@
 import {
   Ellipsis,
+  FolderTree,
   Menu as MenuIcon,
   MessageSquare,
   RefreshCw,
@@ -22,6 +23,7 @@ interface TopBarProps {
   progress: number;
   onFind: () => void;
   onSearchRepo: () => void;
+  onOpenTree: () => void;
   findBar: ReactNode;
   ref?: Ref<HTMLElement>;
 }
@@ -46,6 +48,15 @@ export function TopBar(props: TopBarProps) {
         >
           <span className="topbar-branch">{props.title}</span>
           <span className="topbar-subtitle">{props.subtitle}</span>
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="All files"
+          title="All files"
+          onClick={props.onOpenTree}
+        >
+          <FolderTree size={20} />
         </button>
         <button
           type="button"

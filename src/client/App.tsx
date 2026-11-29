@@ -53,7 +53,9 @@ import {
   type ViewerFindRequest,
 } from './components/FileViewer.tsx';
 import { FindBar } from './components/FindBar.tsx';
+import type { PathInfo } from './components/FileBadges.tsx';
 import { RepoSearch } from './components/RepoSearch.tsx';
+import { RepoTree } from './components/RepoTree.tsx';
 import { SelectionBar, selectedText } from './components/SelectionBar.tsx';
 import type { MenuEntry } from './components/Menu.tsx';
 import { BaseSheet, ReviewSheet, SettingsSheet } from './components/Sheets.tsx';
@@ -133,9 +135,11 @@ interface ViewerState {
   line: number | null;
 }
 
-const historyStateSchema = z.object({ layer: z.enum(['viewer', 'search']) });
+const historyStateSchema = z.object({
+  layer: z.enum(['viewer', 'search', 'tree']),
+});
 
-function historyLayer(): 'viewer' | 'search' | null {
+function historyLayer(): 'viewer' | 'search' | 'tree' | null {
   const parsed = historyStateSchema.safeParse(window.history.state);
   return parsed.success ? parsed.data.layer : null;
 }
@@ -165,12 +169,29 @@ function buildUrl(view: ViewParams, viewer: ViewerState | null): string {
   return `${window.location.pathname}?${params.toString()}`;
 }
 
+let tabbed = false;
+window.addEventListener(
+  'keydown',
+  (event) => {
+    if (event.key === 'Tab') tabbed = true;
+  },
+  true,
+);
+window.addEventListener(
+  'pointerdown',
+  () => {
+    tabbed = false;
+  },
+  true,
+);
+
 function pressesButton(target: EventTarget | null): boolean {
-  if (!(target instanceof Element)) return false;
-  const control = target.closest(
-    'button, a, label, summary, [role="button"], input[type="checkbox"]',
+  if (!tabbed || !(target instanceof Element)) return false;
+  return Boolean(
+    target.closest(
+      'button, a, label, summary, [role="button"], input[type="checkbox"]',
+    ),
   );
-  return Boolean(control && control.matches(':focus-visible'));
 }
 
 function isTyping(target: EventTarget | null): boolean {
@@ -289,6 +310,7 @@ export function App() {
   const [viewer, setViewer] = useState<ViewerState | null>(viewerFromUrl);
   const [viewerFind, setViewerFind] = useState<ViewerFindRequest | null>(null);
   const [searchOpen, setSearchOpen] = useState<{ query: string } | null>(null);
+  const [treeOpen, setTreeOpen] = useState(false);
   const [repoPaths, setRepoPaths] = useState<{
     key: string;
     paths: string[];
@@ -1257,6 +1279,7 @@ export function App() {
       setViewer(next);
       setViewerFind(null);
       setSearchOpen(null);
+      setTreeOpen(false);
       if (!isWide) setDrawerOpen(false);
     },
     [isWide],
@@ -1312,6 +1335,11 @@ export function App() {
     else setSearchOpen(null);
   }, []);
 
+  const closeTree = useCallback(() => {
+    if (historyLayer() === 'tree') window.history.back();
+    else setTreeOpen(false);
+  }, []);
+
   useEffect(() => {
     const onPop = () => {
       const next = viewerFromUrl();
@@ -1320,12 +1348,13 @@ export function App() {
       setSearchOpen((current) =>
         historyLayer() === 'search' ? (current ?? { query: '' }) : null,
       );
+      setTreeOpen(historyLayer() === 'tree');
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  const overlayOpen = Boolean(viewer) || Boolean(searchOpen);
+  const overlayOpen = Boolean(viewer) || Boolean(searchOpen) || treeOpen;
   useEffect(() => {
     if (!overlayOpen) return;
     return lockScroll();
@@ -1354,6 +1383,18 @@ export function App() {
       .then((response) => setRepoPaths({ key: keyNow, paths: response.paths }))
       .catch((error) => toast(errorMessage(error), 'error'));
   }, [pathsKey, diffView]);
+
+  const pathsLoaded = repoPaths?.key === pathsKey;
+  const openTree = useCallback(() => {
+    if (!pathsLoaded) loadPaths();
+    if (historyLayer() !== 'tree')
+      window.history.pushState({ layer: 'tree' }, '', window.location.href);
+    flushSync(() => {
+      if (!isWide) setDrawerOpen(false);
+      setSearchOpen(null);
+      setTreeOpen(true);
+    });
+  }, [loadPaths, pathsLoaded, isWide]);
 
   const focusFileFilter = useCallback(() => {
     flushSync(() => setDrawerOpen(true));
@@ -1390,15 +1431,69 @@ export function App() {
       chain.current = { keys, timer };
     };
     const onKey = (event: KeyboardEvent) => {
+      const command = (event.metaKey || event.ctrlKey) && !event.altKey;
+      const letter = event.key.toLowerCase();
+      if (command && !searchOpen && !treeOpen && !sheet) {
+        if (!event.shiftKey && letter === 'f') {
+          if (viewer) return;
+          event.preventDefault();
+          openFind(selectedText());
+          return;
+        }
+        if (!event.shiftKey && letter === 'g') {
+          if (viewer) return;
+          event.preventDefault();
+          if (findOpen && findQuery) stepMatch(1);
+          else openFind(selectedText());
+          return;
+        }
+        if (event.shiftKey && letter === 'g') {
+          if (viewer) return;
+          event.preventDefault();
+          if (findOpen && findQuery) stepMatch(-1);
+          return;
+        }
+        if (event.shiftKey && letter === 'f') {
+          event.preventDefault();
+          openRepoSearch(selectedText() ?? '');
+          return;
+        }
+        if (event.shiftKey && letter === 'e') {
+          event.preventDefault();
+          openTree();
+          return;
+        }
+        if (!event.shiftKey && letter === 'p') {
+          event.preventDefault();
+          focusFileFilter();
+          return;
+        }
+      }
       if (
-        (event.metaKey || event.ctrlKey) &&
-        !event.altKey &&
-        !event.shiftKey &&
-        event.key.toLowerCase() === 'f'
+        event.key === 'F3' &&
+        !viewer &&
+        !searchOpen &&
+        !treeOpen &&
+        findOpen &&
+        findQuery
       ) {
-        if (searchOpen || viewer) return;
         event.preventDefault();
-        openFind(selectedText());
+        stepMatch(event.shiftKey ? -1 : 1);
+        return;
+      }
+      if (
+        event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
+        !viewer &&
+        !searchOpen &&
+        !treeOpen &&
+        !sheet &&
+        !isTyping(event.target)
+      ) {
+        event.preventDefault();
+        stepFile(event.key === 'ArrowDown' ? 1 : -1);
         return;
       }
       if (
@@ -1410,7 +1505,7 @@ export function App() {
         clearChain();
         return;
       }
-      if (searchOpen || sheet) return;
+      if (searchOpen || treeOpen || sheet) return;
       if (event.key === 'Escape' && drawerOpen && !isWide) {
         event.preventDefault();
         setDrawerOpen(false);
@@ -1431,6 +1526,12 @@ export function App() {
         if (pending.keys === ' ' && event.key === 's') {
           event.preventDefault();
           startChain(' s');
+          return;
+        }
+        if (pending.keys === ' ' && event.key === 't') {
+          clearChain();
+          event.preventDefault();
+          openTree();
           return;
         }
         clearChain();
@@ -1493,6 +1594,8 @@ export function App() {
     openRepoSearch,
     focusFileFilter,
     selection,
+    treeOpen,
+    openTree,
   ]);
 
   useEffect(
@@ -1712,6 +1815,24 @@ export function App() {
     () => new Set(files.map((file) => file.path)),
     [files],
   );
+  const filesByPath = useMemo(
+    () => new Map(files.map((file) => [file.path, file])),
+    [files],
+  );
+  const pathInfo = useCallback(
+    (path: string): PathInfo => ({
+      file: filesByPath.get(path) ?? null,
+      viewed: viewedStates.get(path) ?? 'none',
+      comments: commentCounts.get(path) ?? 0,
+    }),
+    [filesByPath, viewedStates, commentCounts],
+  );
+  const openFromTree = (path: string) => {
+    if (presentPaths.has(path)) {
+      setTreeOpen(false);
+      void showInDiff(path, null);
+    } else openViewer(path, null, 'replace');
+  };
   const showDrawer = isWide || drawerOpen;
   const findNav = findOpen && matches.length > 0;
   const drawerInert = !isWide && !drawerOpen;
@@ -1862,6 +1983,7 @@ export function App() {
             progress={files.length ? viewedCount / files.length : 0}
             onFind={() => openFind(selectedText())}
             onSearchRepo={() => openRepoSearch(selectedText() ?? '')}
+            onOpenTree={openTree}
             findBar={
               findBarShown ? (
                 <FindBar
@@ -2005,13 +2127,27 @@ export function App() {
               view={diffView ?? view}
               inDiff={presentPaths.has(viewer.path)}
               isWide={isWide}
-              active={!searchOpen && !sheet && !(drawerOpen && !isWide)}
+              active={
+                !searchOpen && !treeOpen && !sheet && !(drawerOpen && !isWide)
+              }
               comments={commentsByPath.get(viewer.path) ?? emptyComments}
               findRequest={viewerFind}
               onClose={() => closeViewer()}
               onShowChanges={() => void showInDiff(viewer.path, viewer.line)}
               onOpenDrawer={() => setDrawerOpen(true)}
+              onOpenTree={openTree}
               onLang={rememberLang}
+            />
+          ) : null}
+          {treeOpen ? (
+            <RepoTree
+              paths={repoPaths?.key === pathsKey ? repoPaths.paths : null}
+              changed={presentPaths}
+              current={viewer?.path ?? currentPath}
+              isWide={isWide}
+              info={pathInfo}
+              onOpen={openFromTree}
+              onClose={closeTree}
             />
           ) : null}
           {searchOpen ? (
@@ -2019,7 +2155,7 @@ export function App() {
               view={diffView ?? view}
               initialQuery={searchOpen.query}
               isWide={isWide}
-              changedPaths={presentPaths}
+              info={pathInfo}
               onOpen={(path, line) =>
                 openViewer(
                   path,
@@ -2029,7 +2165,7 @@ export function App() {
               }
               onClose={closeRepoSearch}
             />
-          ) : (
+          ) : treeOpen ? null : (
             <SelectionBar
               findLabel={viewer ? 'Find in file' : 'Find in diff'}
               onFind={(text) => {

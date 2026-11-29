@@ -162,10 +162,13 @@ export function SettingsSheet({
           />
         </label>
         <div className="setting shortcuts">
-          <span className="setting-label">Keyboard shortcuts</span>
+          <span className="setting-label">
+            Keyboard shortcuts (Cmd works in place of Ctrl on a Mac)
+          </span>
           <dl>
             <dt>
-              <kbd>j</kbd> <kbd>k</kbd>
+              <kbd>j</kbd> <kbd>k</kbd> or <kbd>Alt</kbd> <kbd>↓</kbd>{' '}
+              <kbd>↑</kbd>
             </dt>
             <dd>Next or previous file</dd>
             <dt>
@@ -175,23 +178,41 @@ export function SettingsSheet({
             <dt>
               <kbd>n</kbd>
             </dt>
-            <dd>Next unviewed file, or next match while finding</dd>
-            <dt>
-              <kbd>N</kbd>
-            </dt>
-            <dd>Previous match while finding</dd>
+            <dd>Next unviewed file</dd>
             <dt>
               <kbd>Ctrl</kbd> <kbd>F</kbd> or <kbd>/</kbd>
             </dt>
             <dd>Find in the diff, or in the open file</dd>
             <dt>
-              <kbd>Space</kbd> <kbd>s</kbd> <kbd>g</kbd>
+              <kbd>n</kbd> <kbd>N</kbd>, <kbd>F3</kbd> or <kbd>Ctrl</kbd>{' '}
+              <kbd>G</kbd>
+            </dt>
+            <dd>
+              Next or previous match while finding (add Shift for previous)
+            </dd>
+            <dt>
+              <kbd>Space</kbd> <kbd>s</kbd> <kbd>g</kbd> or <kbd>Ctrl</kbd>{' '}
+              <kbd>Shift</kbd> <kbd>F</kbd>
             </dt>
             <dd>Search text in the repo</dd>
             <dt>
-              <kbd>Space</kbd> <kbd>s</kbd> <kbd>f</kbd>
+              <kbd>Space</kbd> <kbd>s</kbd> <kbd>f</kbd> or <kbd>Ctrl</kbd>{' '}
+              <kbd>P</kbd>
             </dt>
             <dd>Find a file by name</dd>
+            <dt>
+              <kbd>Space</kbd> <kbd>t</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd>{' '}
+              <kbd>E</kbd>
+            </dt>
+            <dd>All files tree (j k h l or the arrow keys to move)</dd>
+            <dt>
+              <kbd>Shift</kbd> click
+            </dt>
+            <dd>Extend the selected lines</dd>
+            <dt>
+              <kbd>Esc</kbd>
+            </dt>
+            <dd>Clear the selected lines, close find or close the open file</dd>
             <dt>
               <kbd>r</kbd>
             </dt>
