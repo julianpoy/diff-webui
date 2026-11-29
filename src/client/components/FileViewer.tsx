@@ -281,14 +281,39 @@ export function FileViewer(props: FileViewerProps) {
       scrolledFor.current = key;
   }, [path, props.line, file.lines.length, file.done, scrollToLine]);
 
+  const anchor = useRef<FindMatch | null>(null);
+
+  const reveal = useCallback(() => {
+    const body = bodyRef.current;
+    const mark = body?.querySelector('mark.find-current');
+    if (!body || !mark) return;
+    const box = mark.getBoundingClientRect();
+    const frame = body.getBoundingClientRect();
+    const top = frame.top + 12;
+    const bottom = frame.bottom - 24;
+    if (box.top < top || box.bottom > bottom)
+      body.scrollTop += box.top - top - (bottom - top) / 3;
+    const lines = mark.closest('.hunks');
+    const gutter = mark.closest('.ln')?.querySelector('.gutter');
+    if (lines instanceof HTMLElement) {
+      const edge = lines.getBoundingClientRect();
+      const left =
+        Math.max(edge.left, gutter?.getBoundingClientRect().right ?? 0) + 24;
+      const right = edge.right - 24;
+      if (box.left < left || box.right > right)
+        lines.scrollLeft += box.left - (left + (right - left) / 3);
+    }
+  }, []);
+
   const goTo = useCallback(
     (match: FindMatch | undefined) => {
       if (!match) return;
+      anchor.current = match;
       setCurrent(match);
       setTarget(null);
-      requestAnimationFrame(() => scrollToLine(match.line, false));
+      requestAnimationFrame(reveal);
     },
-    [scrollToLine],
+    [reveal],
   );
 
   useEffect(() => {
@@ -296,20 +321,42 @@ export function FileViewer(props: FileViewerProps) {
       setCurrent(null);
       return;
     }
-    const body = bodyRef.current;
-    const rows = body?.querySelectorAll('.ln[data-line]');
-    let visible = 1;
-    if (body && rows) {
-      const frameTop = body.getBoundingClientRect().top;
-      for (const row of rows) {
-        if (row.getBoundingClientRect().bottom > frameTop) {
-          visible = Number(row.getAttribute('data-line')) || 1;
-          break;
+    if (current && matches.some((match) => sameMatch(match, current))) return;
+    if (matches.length === 0) {
+      setCurrent(null);
+      return;
+    }
+    let from = anchor.current;
+    if (!from) {
+      const body = bodyRef.current;
+      let visible = 1;
+      if (body) {
+        const frameTop = body.getBoundingClientRect().top;
+        for (const row of body.querySelectorAll('.ln[data-line]')) {
+          if (row.getBoundingClientRect().bottom > frameTop) {
+            visible = Number(row.getAttribute('data-line')) || 1;
+            break;
+          }
         }
       }
+      from = {
+        path,
+        side: 'new',
+        line: visible,
+        kind: 'ctx',
+        start: 0,
+        end: 0,
+      };
     }
-    goTo(matches.find((match) => match.line >= visible) ?? matches[0]);
-  }, [findOpen, deferredQuery, matches, goTo]);
+    const start = from;
+    goTo(
+      matches.find(
+        (match) =>
+          match.line > start.line ||
+          (match.line === start.line && match.start >= start.start),
+      ) ?? matches[0],
+    );
+  }, [findOpen, deferredQuery, matches, current, path, goTo]);
 
   const step = useCallback(
     (direction: 1 | -1) => {
@@ -325,19 +372,32 @@ export function FileViewer(props: FileViewerProps) {
     [matches, currentIndex, goTo],
   );
 
-  const openFind = useCallback((text: string | null) => {
-    flushSync(() => {
-      setFindOpen(true);
-      if (text !== null) setQuery(text);
-    });
-    findInput.current?.focus();
-    findInput.current?.select();
+  const keepPlace = useCallback((change: () => void) => {
+    const body = bodyRef.current;
+    const before = body?.getBoundingClientRect().top ?? 0;
+    flushSync(change);
+    if (body) body.scrollTop += body.getBoundingClientRect().top - before;
   }, []);
 
+  const openFind = useCallback(
+    (text: string | null) => {
+      keepPlace(() => {
+        setFindOpen(true);
+        if (text !== null) setQuery(text);
+      });
+      findInput.current?.focus();
+      findInput.current?.select();
+    },
+    [keepPlace],
+  );
+
   const closeFind = useCallback(() => {
-    setFindOpen(false);
-    setQuery('');
-  }, []);
+    keepPlace(() => {
+      setFindOpen(false);
+      setQuery('');
+    });
+    anchor.current = null;
+  }, [keepPlace]);
 
   const request = props.findRequest;
   useEffect(() => {

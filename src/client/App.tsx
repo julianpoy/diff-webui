@@ -78,6 +78,7 @@ import { lockScroll } from './scrollLock.ts';
 import {
   captureAnchor,
   restoreAnchor,
+  topOffset,
   type ScrollAnchor,
 } from './scrollAnchor.ts';
 import {
@@ -228,11 +229,6 @@ function extendRenderCount(
     index++;
   }
   return index;
-}
-
-function topOffset(): number {
-  const bar = document.querySelector('.topbar');
-  return bar ? bar.getBoundingClientRect().height : 0;
 }
 
 function absoluteTop(element: Element): number {
@@ -639,10 +635,14 @@ export function App() {
     [diffKey],
   );
 
+  const scrollJob = useRef(0);
+
   const scrollToPath = useCallback(
     (path: string, line?: { side: string; line: number }) => {
       ensureRendered(path);
+      const job = ++scrollJob.current;
       const go = (attempt: number) => {
+        if (job !== scrollJob.current) return;
         const section = sections.current.get(path);
         if (!section) return;
         const offset = topOffset();
@@ -1024,25 +1024,72 @@ export function App() {
 
   const findBarShown = findOpen && !viewer;
   useLayoutEffect(() => {
-    document.documentElement.classList.toggle('finding', findBarShown);
+    const root = document.documentElement;
+    if (root.classList.contains('finding') === findBarShown) return;
+    const content = document.querySelector('.content');
+    const scrolled = window.scrollY > 0;
+    const before = content?.getBoundingClientRect().top ?? 0;
+    root.classList.toggle('finding', findBarShown);
+    const after = content?.getBoundingClientRect().top ?? 0;
+    if (scrolled && after !== before)
+      window.scrollBy({ top: after - before, behavior: 'instant' });
   }, [findBarShown]);
+
+  const findJob = useRef(0);
+  const findAnchor = useRef<FindMatch | null>(null);
+
+  const revealMatch = useCallback(
+    (path: string, job: number, attempt: number) => {
+      if (job !== findJob.current) return;
+      const mark = sections.current
+        .get(path)
+        ?.querySelector('mark.find-current');
+      if (!mark) {
+        if (attempt < 12)
+          window.setTimeout(() => revealMatch(path, job, attempt + 1), 50);
+        return;
+      }
+      const box = mark.getBoundingClientRect();
+      const top = topOffset() + 12;
+      const bottom = window.innerHeight - 72;
+      if (box.top < top || box.bottom > bottom)
+        window.scrollTo({
+          top: Math.max(0, window.scrollY + box.top - top - (bottom - top) / 3),
+          behavior: 'auto',
+        });
+      const lines = mark.closest('.hunks');
+      const gutter = mark.closest('.ln')?.querySelector('.gutter');
+      if (lines instanceof HTMLElement) {
+        const frame = lines.getBoundingClientRect();
+        const left =
+          Math.max(frame.left, gutter?.getBoundingClientRect().right ?? 0) + 24;
+        const right = frame.right - 24;
+        if (box.left < left || box.right > right)
+          lines.scrollLeft += box.left - (left + (right - left) / 3);
+      }
+    },
+    [],
+  );
 
   const goToMatch = useCallback(
     async (match: FindMatch) => {
+      const job = ++findJob.current;
+      scrollJob.current++;
+      findAnchor.current = match;
       setFindCurrent(match);
       const file = filesRef.current.find((entry) => entry.path === match.path);
       if (!file) return;
       if (file.deferred) await loadFile(file);
+      if (job !== findJob.current) return;
       const open = naturallyCollapsed(file) ? file.path : null;
       if (open !== findOpenedRef.current) {
         findOpenedSeen.current = false;
         flushSync(() => setFindOpened(open));
       }
-      window.requestAnimationFrame(() =>
-        scrollToPath(match.path, { side: match.side, line: match.line }),
-      );
+      ensureRendered(match.path);
+      window.requestAnimationFrame(() => revealMatch(match.path, job, 0));
     },
-    [loadFile, naturallyCollapsed, scrollToPath],
+    [loadFile, naturallyCollapsed, ensureRendered, revealMatch],
   );
 
   const currentPathRef = useRef(currentPath);
@@ -1051,6 +1098,7 @@ export function App() {
   useEffect(() => {
     if (!activeQuery) {
       setFindCurrent(null);
+      findAnchor.current = null;
       return;
     }
     if (findCurrent && matches.some((match) => sameMatch(match, findCurrent)))
@@ -1062,12 +1110,20 @@ export function App() {
     const order = new Map(
       filesRef.current.map((file, index) => [file.path, index]),
     );
-    const here = currentPathRef.current
-      ? (order.get(currentPathRef.current) ?? 0)
-      : 0;
-    const pick =
-      matches.find((match) => (order.get(match.path) ?? 0) >= here) ??
-      matches[0];
+    const anchor = findAnchor.current;
+    const anchorFile = anchor
+      ? (order.get(anchor.path) ?? 0)
+      : currentPathRef.current
+        ? (order.get(currentPathRef.current) ?? 0)
+        : 0;
+    const after = (match: FindMatch) => {
+      const file = order.get(match.path) ?? 0;
+      if (file !== anchorFile) return file > anchorFile;
+      if (!anchor) return true;
+      if (match.line !== anchor.line) return match.line > anchor.line;
+      return match.side !== anchor.side || match.start >= anchor.start;
+    };
+    const pick = matches.find(after) ?? matches[0];
     if (pick) void goToMatch(pick);
   }, [matches, activeQuery, findCurrent, goToMatch]);
 
@@ -1091,10 +1147,7 @@ export function App() {
       flushSync(() => {
         if (!isWide) setDrawerOpen(false);
         setFindOpen(true);
-        if (text !== null) {
-          setFindQuery(text);
-          setFindCurrent(null);
-        }
+        if (text !== null) setFindQuery(text);
       });
       findInput.current?.focus();
       findInput.current?.select();
@@ -1105,6 +1158,7 @@ export function App() {
   const closeFind = useCallback(() => {
     setFindOpen(false);
     setFindCurrent(null);
+    findAnchor.current = null;
   }, []);
 
   const openViewer = useCallback(
@@ -1723,18 +1777,12 @@ export function App() {
               findBarShown ? (
                 <FindBar
                   query={findQuery}
-                  onQuery={(value) => {
-                    setFindQuery(value);
-                    setFindCurrent(null);
-                  }}
+                  onQuery={setFindQuery}
                   index={currentMatchIndex}
                   count={matches.length}
-                  searching={remotePending || findQuery !== deferredFind}
+                  searching={remotePending}
                   changedOnly={changedOnly}
-                  onChangedOnly={(value) => {
-                    setChangedOnly(value);
-                    setFindCurrent(null);
-                  }}
+                  onChangedOnly={setChangedOnly}
                   onPrev={() => stepMatch(-1)}
                   onNext={() => stepMatch(1)}
                   onClose={closeFind}

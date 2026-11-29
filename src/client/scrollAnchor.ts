@@ -3,9 +3,14 @@ export interface ScrollAnchor {
   top: number;
 }
 
-function topOffset(): number {
+export function topOffset(): number {
   const bar = document.querySelector('.topbar');
-  return bar ? bar.getBoundingClientRect().height : 0;
+  const find = bar?.querySelector('.find-bar');
+  return Math.max(
+    0,
+    bar?.getBoundingClientRect().bottom ?? 0,
+    find?.getBoundingClientRect().bottom ?? 0,
+  );
 }
 
 function firstMatch(stack: Element[], selector: string): Element | null {

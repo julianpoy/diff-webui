@@ -2597,6 +2597,10 @@ kbd {
   --find-h: 46px;
 }
 
+:root.finding .content {
+  margin-top: var(--find-h);
+}
+
 @media (max-width: 1099.98px) {
   .wide-only {
     display: none;
@@ -2611,6 +2615,15 @@ kbd {
   padding: 0 calc(6px + var(--safe-right)) 0 calc(12px + var(--safe-left));
   border-top: 1px solid var(--border-muted);
   background: var(--bg);
+}
+
+.topbar .find-bar {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  border-bottom: 1px solid var(--border);
+  box-sizing: border-box;
 }
 
 .viewer-header .find-bar {

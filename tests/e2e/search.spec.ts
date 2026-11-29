@@ -360,3 +360,48 @@ test('opens a changed file from the drawer while the viewer is open', async ({
     fileSection(page, 'src/timers.ts').locator('.file-header'),
   ).toBeInViewport();
 });
+
+test('opens and closes find without moving the page', async ({ page }) => {
+  await openApp(page);
+  const readme = fileSection(page, 'README.md');
+  await readme.locator('.file-header').scrollIntoViewIfNeeded();
+  await page.evaluate(() => window.scrollBy(0, 120));
+  const top = () =>
+    readme.evaluate((element) =>
+      Math.round(element.getBoundingClientRect().top),
+    );
+  const before = await top();
+  await page.getByRole('button', { name: 'Find in diff' }).click();
+  await expect(page.locator('.find-bar')).toBeVisible();
+  expect(await top()).toBe(before);
+  await page.getByRole('button', { name: 'Close find' }).click();
+  await expect(page.locator('.find-bar')).toHaveCount(0);
+  expect(await top()).toBe(before);
+});
+
+test('does not scroll to a match that is already on screen', async ({
+  page,
+}) => {
+  await openApp(page);
+  await openFind(page, 'retries');
+  await expect(findCount(page)).toHaveText('1 of 2');
+  await page.waitForTimeout(200);
+  const before = await page.evaluate(() => window.scrollY);
+  await page.getByRole('button', { name: 'Go to next match' }).click();
+  await expect(findCount(page)).toHaveText('2 of 2');
+  await page.waitForTimeout(200);
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+});
+
+test('settles on the last match when stepping quickly', async ({ page }) => {
+  await openApp(page);
+  const input = await openFind(page, 'return');
+  await expect(findCount(page)).toHaveText(/ of 15$/);
+  for (let step = 0; step < 6; step++) await input.press('Enter');
+  const current = page.locator('mark.find-current');
+  await expect(current).toBeInViewport();
+  const settled = await page.evaluate(() => window.scrollY);
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.scrollY)).toBe(settled);
+  await expect(current).toBeInViewport();
+});

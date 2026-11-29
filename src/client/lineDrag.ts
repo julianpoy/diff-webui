@@ -7,6 +7,7 @@ import {
   type PointerEvent,
   type RefObject,
 } from 'react';
+import { topOffset } from './scrollAnchor.ts';
 import type { CommentSide } from './state/review.ts';
 
 export type LineSide = Exclude<CommentSide, 'file'>;
@@ -49,12 +50,11 @@ function bounds(root: Element, scroller: HTMLElement | null): Bounds {
 }
 
 function stickyBottom(root: Element): number {
-  const bar = document.querySelector('.topbar')?.getBoundingClientRect();
   const header = root
     .closest('.file')
     ?.querySelector('.file-header')
     ?.getBoundingClientRect();
-  return Math.max(bar?.bottom ?? 0, header?.bottom ?? 0, 0);
+  return Math.max(topOffset(), header?.bottom ?? 0);
 }
 
 function edgeSpeed(y: number, { top, bottom }: Bounds): number {
