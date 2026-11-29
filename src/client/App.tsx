@@ -11,10 +11,12 @@ import {
   Plus,
   RefreshCw,
   Settings as SettingsIcon,
+  TextSearch,
   X,
 } from 'lucide-react';
 import {
   useCallback,
+  useDeferredValue,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -41,10 +43,18 @@ import type {
   PaletteEntry,
 } from '../shared/schema.ts';
 import { layerSchema } from '../shared/schema.ts';
+import { matcher } from '../shared/search.ts';
 import { api, ApiError, type ViewParams } from './api.ts';
 import { CompareControls } from './components/CompareControls.tsx';
 import { FileDiff, type ViewedState } from './components/FileDiff.tsx';
 import { FileList } from './components/FileList.tsx';
+import {
+  FileViewer,
+  type ViewerFindRequest,
+} from './components/FileViewer.tsx';
+import { FindBar } from './components/FindBar.tsx';
+import { RepoSearch } from './components/RepoSearch.tsx';
+import { SelectionBar, selectedText } from './components/SelectionBar.tsx';
 import type { MenuEntry } from './components/Menu.tsx';
 import { BaseSheet, ReviewSheet, SettingsSheet } from './components/Sheets.tsx';
 import { Toasts, toast } from './components/Toasts.tsx';
@@ -55,6 +65,14 @@ import {
   type ComposerState,
   type DiffActions,
 } from './diffContext.ts';
+import {
+  diffMatches,
+  FindContext,
+  sameMatch,
+  type FindMatch,
+  type FindState,
+  type RemoteHits,
+} from './find.ts';
 import { reviewToMarkdown } from './reviewMarkdown.ts';
 import { lockScroll } from './scrollLock.ts';
 import {
@@ -98,6 +116,59 @@ function initialView(): ViewParams {
     range,
     ignoreWhitespace: params.get('ws') === '1',
   };
+}
+
+interface ViewerState {
+  path: string;
+  line: number | null;
+}
+
+const historyStateSchema = z.object({ layer: z.enum(['viewer', 'search']) });
+
+function historyLayer(): 'viewer' | 'search' | null {
+  const parsed = historyStateSchema.safeParse(window.history.state);
+  return parsed.success ? parsed.data.layer : null;
+}
+
+function viewerFromUrl(): ViewerState | null {
+  const params = new URLSearchParams(window.location.search);
+  const path = params.get('file');
+  if (!path) return null;
+  const line = Number(params.get('line'));
+  return { path, line: Number.isInteger(line) && line > 0 ? line : null };
+}
+
+function buildUrl(view: ViewParams, viewer: ViewerState | null): string {
+  const params = new URLSearchParams();
+  params.set('wt', view.worktree);
+  params.set('layers', serializeLayers(view.layers));
+  if (view.base) params.set('base', view.base);
+  if (view.range) {
+    params.set('from', view.range.from);
+    if (view.range.to) params.set('to', view.range.to);
+  }
+  if (view.ignoreWhitespace) params.set('ws', '1');
+  if (viewer) {
+    params.set('file', viewer.path);
+    if (viewer.line) params.set('line', String(viewer.line));
+  }
+  return `${window.location.pathname}?${params.toString()}`;
+}
+
+function pressesButton(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const control = target.closest(
+    'button, a, label, summary, [role="button"], input[type="checkbox"]',
+  );
+  return Boolean(control && control.matches(':focus-visible'));
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  return (
+    target instanceof HTMLElement &&
+    (target.isContentEditable ||
+      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+  );
 }
 
 function rangeKey(range: CommitRange | null): string {
@@ -196,6 +267,31 @@ export function App() {
   const [branches, setBranches] = useState<BranchesResponse | null>(null);
   const [composer, setComposer] = useState<ComposerState | null>(null);
   const [currentPath, setCurrentPath] = useState<string | null>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [changedOnly, setChangedOnly] = useState(false);
+  const [findCurrent, setFindCurrent] = useState<FindMatch | null>(null);
+  const [findOpened, setFindOpened] = useState<string | null>(null);
+  const [remote, setRemote] = useState<{
+    key: string;
+    hits: Map<string, RemoteHits>;
+  } | null>(null);
+  const [viewer, setViewer] = useState<ViewerState | null>(viewerFromUrl);
+  const [viewerFind, setViewerFind] = useState<ViewerFindRequest | null>(null);
+  const [searchOpen, setSearchOpen] = useState<{ query: string } | null>(null);
+  const [repoPaths, setRepoPaths] = useState<{
+    key: string;
+    paths: string[];
+  } | null>(null);
+  const [extraLangs, setExtraLangs] = useState<Map<string, string | null>>(
+    () => new Map(),
+  );
+  const findInput = useRef<HTMLInputElement>(null);
+  const findOpenedSeen = useRef(false);
+  const findOpenedRef = useRef<string | null>(null);
+  findOpenedRef.current = findOpened;
+  const afterViewerClose = useRef<(() => void) | null>(null);
+  const chain = useRef<{ keys: string; timer: number } | null>(null);
 
   const sections = useRef(new Map<string, HTMLElement>());
   const swipe = useRef<{ x: number; y: number } | null>(null);
@@ -266,19 +362,10 @@ export function App() {
 
   useEffect(() => {
     if (!view.worktree) return;
-    const params = new URLSearchParams();
-    params.set('wt', view.worktree);
-    params.set('layers', serializeLayers(view.layers));
-    if (view.base) params.set('base', view.base);
-    if (view.range) {
-      params.set('from', view.range.from);
-      if (view.range.to) params.set('to', view.range.to);
-    }
-    if (view.ignoreWhitespace) params.set('ws', '1');
-    const url = `${window.location.pathname}?${params.toString()}`;
+    const url = buildUrl(view, viewer);
     if (url !== `${window.location.pathname}${window.location.search}`)
-      window.history.replaceState(null, '', url);
-  }, [view]);
+      window.history.replaceState(window.history.state, '', url);
+  }, [view, viewer]);
 
   const mergePalette = useCallback((next: PaletteEntry[]) => {
     setPalette((current) => (next.length > current.length ? next : current));
@@ -303,7 +390,9 @@ export function App() {
         setDiffError(null);
         setStale(false);
         setComposer((current) =>
-          current && next.files.some((file) => file.path === current.path)
+          current &&
+          (current.origin === 'viewer' ||
+            next.files.some((file) => file.path === current.path))
             ? current
             : null,
         );
@@ -474,11 +563,16 @@ export function App() {
     return map;
   }, [commentsByPath]);
 
-  const isCollapsed = useCallback(
+  const naturallyCollapsed = useCallback(
     (file: DiffFile) =>
       collapsedOverrides.get(file.path) ??
       viewedStates.get(file.path) === 'viewed',
     [collapsedOverrides, viewedStates],
+  );
+
+  const isCollapsed = useCallback(
+    (file: DiffFile) => file.path !== findOpened && naturallyCollapsed(file),
+    [findOpened, naturallyCollapsed],
   );
 
   const keepHeaderInPlace = useCallback((path: string, change: () => void) => {
@@ -576,6 +670,21 @@ export function App() {
         else break;
       }
       setCurrentPath(current);
+      const opened = findOpenedRef.current;
+      const openedSection = opened ? sections.current.get(opened) : null;
+      if (opened) {
+        const box = openedSection?.getBoundingClientRect();
+        const visible = Boolean(
+          box && box.bottom > topOffset() && box.top < window.innerHeight,
+        );
+        if (visible) findOpenedSeen.current = true;
+        else if (findOpenedSeen.current || !openedSection) {
+          const anchor = captureAnchor();
+          findOpenedSeen.current = false;
+          flushSync(() => setFindOpened(null));
+          restoreAnchor(anchor);
+        }
+      }
       scrollAnchor.current = captureAnchor();
     };
     const onScroll = () => {
@@ -601,9 +710,12 @@ export function App() {
       const viewed = viewedStates.get(file.path) === 'viewed';
       keepHeaderInPlace(file.path, () => {
         setViewed(viewedScope, [[file.path, viewed ? null : file.hash]]);
+        setFindOpened((current) => (current === file.path ? null : current));
         if (!viewed) {
           setComposer((current) =>
-            current?.path === file.path ? null : current,
+            current?.path === file.path && current.origin === 'diff'
+              ? null
+              : current,
           );
         }
         setCollapsedOverrides((current) => {
@@ -624,9 +736,12 @@ export function App() {
         setCollapsedOverrides((current) =>
           new Map(current).set(file.path, !collapsed),
         );
+        setFindOpened((current) => (current === file.path ? null : current));
         if (!collapsed) {
           setComposer((current) =>
-            current?.path === file.path ? null : current,
+            current?.path === file.path && current.origin === 'diff'
+              ? null
+              : current,
           );
         }
       });
@@ -831,19 +946,357 @@ export function App() {
     else toast('Every file is marked as viewed', 'success');
   }, [files, currentPath, viewedStates, scrollToPath]);
 
+  const deferredFind = useDeferredValue(findQuery);
+  const activeQuery = findOpen ? deferredFind : '';
+  const deferredFiles = useMemo(
+    () => files.filter((file) => file.deferred),
+    [files],
+  );
+  const remoteKey =
+    activeQuery && deferredFiles.length > 0
+      ? `${diffKey}|${activeQuery}|${deferredFiles.map((file) => file.hash).join(',')}`
+      : '';
+
   useEffect(() => {
+    if (!remoteKey) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      const paths = deferredFiles.flatMap((file) =>
+        file.oldPath ? [file.path, file.oldPath] : [file.path],
+      );
+      api
+        .diffSearch(
+          diffView ?? viewRef.current,
+          activeQuery,
+          paths,
+          controller.signal,
+        )
+        .then((response) =>
+          setRemote({
+            key: remoteKey,
+            hits: new Map(
+              response.files.map((file) => [
+                file.path,
+                { hash: file.hash, hits: file.hits },
+              ]),
+            ),
+          }),
+        )
+        .catch((error) => {
+          if (!isAbort(error)) toast(errorMessage(error), 'error');
+        });
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [remoteKey, deferredFiles, activeQuery, diffView]);
+
+  const remoteHits =
+    remote && remote.key === remoteKey ? remote.hits : emptyRemote;
+  const remotePending = Boolean(remoteKey) && remote?.key !== remoteKey;
+  const matches = useMemo(
+    () =>
+      activeQuery
+        ? diffMatches(files, activeQuery, changedOnly, remoteHits)
+        : emptyMatches,
+    [files, activeQuery, changedOnly, remoteHits],
+  );
+  const currentMatchIndex = findCurrent
+    ? matches.findIndex((match) => sameMatch(match, findCurrent))
+    : -1;
+  const findMatcher = useMemo(
+    () => (activeQuery ? matcher(activeQuery) : null),
+    [activeQuery],
+  );
+  const findState = useMemo<FindState>(
+    () => ({
+      matcher: findMatcher,
+      changedOnly,
+      current: findMatcher ? findCurrent : null,
+    }),
+    [findMatcher, changedOnly, findCurrent],
+  );
+
+  const findBarShown = findOpen && !viewer;
+  useLayoutEffect(() => {
+    document.documentElement.classList.toggle('finding', findBarShown);
+  }, [findBarShown]);
+
+  const goToMatch = useCallback(
+    async (match: FindMatch) => {
+      setFindCurrent(match);
+      const file = filesRef.current.find((entry) => entry.path === match.path);
+      if (!file) return;
+      if (file.deferred) await loadFile(file);
+      const open = naturallyCollapsed(file) ? file.path : null;
+      if (open !== findOpenedRef.current) {
+        findOpenedSeen.current = false;
+        flushSync(() => setFindOpened(open));
+      }
+      window.requestAnimationFrame(() =>
+        scrollToPath(match.path, { side: match.side, line: match.line }),
+      );
+    },
+    [loadFile, naturallyCollapsed, scrollToPath],
+  );
+
+  const currentPathRef = useRef(currentPath);
+  currentPathRef.current = currentPath;
+
+  useEffect(() => {
+    if (!activeQuery) {
+      setFindCurrent(null);
+      return;
+    }
+    if (findCurrent && matches.some((match) => sameMatch(match, findCurrent)))
+      return;
+    if (matches.length === 0) {
+      setFindCurrent(null);
+      return;
+    }
+    const order = new Map(
+      filesRef.current.map((file, index) => [file.path, index]),
+    );
+    const here = currentPathRef.current
+      ? (order.get(currentPathRef.current) ?? 0)
+      : 0;
+    const pick =
+      matches.find((match) => (order.get(match.path) ?? 0) >= here) ??
+      matches[0];
+    if (pick) void goToMatch(pick);
+  }, [matches, activeQuery, findCurrent, goToMatch]);
+
+  const stepMatch = useCallback(
+    (direction: 1 | -1) => {
+      if (matches.length === 0) return;
+      const index =
+        currentMatchIndex === -1
+          ? direction === 1
+            ? 0
+            : matches.length - 1
+          : (currentMatchIndex + direction + matches.length) % matches.length;
+      const match = matches[index];
+      if (match) void goToMatch(match);
+    },
+    [matches, currentMatchIndex, goToMatch],
+  );
+
+  const openFind = useCallback(
+    (text: string | null) => {
+      flushSync(() => {
+        if (!isWide) setDrawerOpen(false);
+        setFindOpen(true);
+        if (text !== null) {
+          setFindQuery(text);
+          setFindCurrent(null);
+        }
+      });
+      findInput.current?.focus();
+      findInput.current?.select();
+    },
+    [isWide],
+  );
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    setFindCurrent(null);
+  }, []);
+
+  const openViewer = useCallback(
+    (path: string, line: number | null, mode: 'push' | 'replace') => {
+      const next = { path, line };
+      const url = buildUrl(viewRef.current, next);
+      if (mode === 'push')
+        window.history.pushState({ layer: 'viewer' }, '', url);
+      else window.history.replaceState({ layer: 'viewer' }, '', url);
+      setViewer(next);
+      setViewerFind(null);
+      setSearchOpen(null);
+      if (!isWide) setDrawerOpen(false);
+    },
+    [isWide],
+  );
+
+  const closeViewer = useCallback((then?: () => void) => {
+    if (historyLayer() === 'viewer') {
+      afterViewerClose.current = then ?? null;
+      window.history.back();
+      return;
+    }
+    setViewer(null);
+    window.history.replaceState(null, '', buildUrl(viewRef.current, null));
+    if (then) window.requestAnimationFrame(then);
+  }, []);
+
+  const openRepoSearch = useCallback(
+    (query: string) => {
+      if (historyLayer() !== 'search')
+        window.history.pushState({ layer: 'search' }, '', window.location.href);
+      flushSync(() => {
+        if (!isWide) setDrawerOpen(false);
+        setSearchOpen({ query });
+      });
+    },
+    [isWide],
+  );
+
+  const closeRepoSearch = useCallback(() => {
+    if (historyLayer() === 'search') window.history.back();
+    else setSearchOpen(null);
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => {
+      const next = viewerFromUrl();
+      setViewer(next);
+      setViewerFind(null);
+      setSearchOpen((current) =>
+        historyLayer() === 'search' ? (current ?? { query: '' }) : null,
+      );
+      const then = afterViewerClose.current;
+      afterViewerClose.current = null;
+      if (then && !next) window.requestAnimationFrame(then);
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  const overlayOpen = Boolean(viewer) || Boolean(searchOpen);
+  useEffect(() => {
+    if (!overlayOpen) return;
+    return lockScroll();
+  }, [overlayOpen]);
+
+  const viewerPath = viewer?.path ?? null;
+  useEffect(() => {
+    setComposer((current) =>
+      current?.origin === 'viewer' && current.path !== viewerPath
+        ? null
+        : current,
+    );
+  }, [viewerPath]);
+
+  const rememberLang = useCallback((path: string, lang: string | null) => {
+    setExtraLangs((current) =>
+      current.get(path) === lang ? current : new Map(current).set(path, lang),
+    );
+  }, []);
+
+  const pathsKey = `${diffKey}|${fingerprint ?? ''}`;
+  const loadPaths = useCallback(() => {
+    const keyNow = pathsKey;
+    api
+      .paths(diffView ?? viewRef.current)
+      .then((response) => setRepoPaths({ key: keyNow, paths: response.paths }))
+      .catch((error) => toast(errorMessage(error), 'error'));
+  }, [pathsKey, diffView]);
+
+  const focusFileFilter = useCallback(() => {
+    flushSync(() => setDrawerOpen(true));
+    const input = document.getElementById('file-filter');
+    if (input instanceof HTMLInputElement) {
+      input.focus();
+      input.select();
+    }
+  }, []);
+
+  const selectFromList = (path: string) => {
+    if (viewer) closeViewer(() => selectFile(path));
+    else selectFile(path);
+  };
+
+  useEffect(() => {
+    const clearChain = () => {
+      if (!chain.current) return;
+      window.clearTimeout(chain.current.timer);
+      chain.current = null;
+    };
+    const pageScroll = () => {
+      const body = viewer ? document.querySelector('.viewer-body') : null;
+      if (body) body.scrollBy({ top: body.clientHeight * 0.85 });
+      else window.scrollBy({ top: (window.innerHeight - topOffset()) * 0.85 });
+    };
+    const startChain = (keys: string) => {
+      clearChain();
+      const timer = window.setTimeout(() => {
+        const pending = chain.current;
+        chain.current = null;
+        if (pending?.keys.startsWith(' ')) pageScroll();
+      }, 1000);
+      chain.current = { keys, timer };
+    };
     const onKey = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
-      const target = event.target;
       if (
-        target instanceof HTMLElement &&
-        (target.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'f'
       ) {
+        if (searchOpen || viewer) return;
+        event.preventDefault();
+        openFind(selectedText());
         return;
       }
-      if (sheet) return;
-      if (event.key === 'j') stepFile(1);
+      if (
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey ||
+        isTyping(event.target)
+      ) {
+        clearChain();
+        return;
+      }
+      if (searchOpen || sheet) return;
+      if (event.key === 'Escape' && drawerOpen && !isWide) {
+        event.preventDefault();
+        setDrawerOpen(false);
+        return;
+      }
+      const pending = chain.current;
+      if (pending) {
+        if (
+          pending.keys.endsWith('s') &&
+          (event.key === 'g' || event.key === 'f')
+        ) {
+          clearChain();
+          event.preventDefault();
+          if (event.key === 'g') openRepoSearch(selectedText() ?? '');
+          else focusFileFilter();
+          return;
+        }
+        if (pending.keys === ' ' && event.key === 's') {
+          event.preventDefault();
+          startChain(' s');
+          return;
+        }
+        clearChain();
+        if (pending.keys.startsWith(' ')) pageScroll();
+      }
+      if (
+        event.key === ' ' &&
+        !event.shiftKey &&
+        !pressesButton(event.target)
+      ) {
+        event.preventDefault();
+        startChain(' ');
+        return;
+      }
+      if (event.key === 's') {
+        event.preventDefault();
+        startChain('s');
+        return;
+      }
+      if (viewer) return;
+      if (event.key === '/') openFind(selectedText());
+      else if (
+        (event.key === 'n' || event.key === 'N') &&
+        findOpen &&
+        findQuery
+      )
+        stepMatch(event.key === 'n' ? 1 : -1);
+      else if (event.key === 'Escape' && findOpen) closeFind();
+      else if (event.key === 'j') stepFile(1);
       else if (event.key === 'k') stepFile(-1);
       else if (event.key === 'n') nextUnviewed();
       else if (event.key === 'r') refresh();
@@ -851,9 +1304,7 @@ export function App() {
       else if (event.key === 'v') {
         const file = files.find((entry) => entry.path === currentPath);
         if (file) toggleViewed(file);
-      } else if (event.key === 'Escape' && drawerOpen && !isWide)
-        setDrawerOpen(false);
-      else return;
+      } else return;
       event.preventDefault();
     };
     window.addEventListener('keydown', onKey);
@@ -868,7 +1319,23 @@ export function App() {
     sheet,
     drawerOpen,
     isWide,
+    viewer,
+    searchOpen,
+    findOpen,
+    findQuery,
+    openFind,
+    closeFind,
+    stepMatch,
+    openRepoSearch,
+    focusFileFilter,
   ]);
+
+  useEffect(
+    () => () => {
+      if (chain.current) window.clearTimeout(chain.current.timer);
+    },
+    [],
+  );
 
   const setLayers = (layers: Layer[]) => {
     layersStore.set(layers);
@@ -941,9 +1408,15 @@ export function App() {
         branch: worktree?.branch ?? null,
         worktreeName: worktree?.name ?? '',
         comparison,
-        languages: new Map(files.map((file) => [file.path, file.lang])),
+        languages: new Map([
+          ...extraLangs,
+          ...files.map((file): [string, string | null] => [
+            file.path,
+            file.lang,
+          ]),
+        ]),
       }),
-    [review, worktree, comparison, files],
+    [review, worktree, comparison, files, extraLangs],
   );
 
   const allowStaging = meta?.allowStaging ?? false;
@@ -959,6 +1432,12 @@ export function App() {
     );
 
   const menuItems: MenuEntry[] = [
+    {
+      key: 'search-repo',
+      label: 'Search repo',
+      icon: <TextSearch size={16} />,
+      onSelect: () => openRepoSearch(''),
+    },
     {
       key: 'next-unviewed',
       label: 'Next unviewed file',
@@ -1042,7 +1521,11 @@ export function App() {
     setSheet(null);
     const file = files.find((entry) => entry.path === comment.path);
     if (!file) {
-      toast('That file is not in the current diff', 'error');
+      openViewer(
+        comment.path,
+        comment.side === 'file' ? null : comment.end,
+        'push',
+      );
       return;
     }
     flushSync(() =>
@@ -1065,6 +1548,7 @@ export function App() {
     [files],
   );
   const showDrawer = isWide || drawerOpen;
+  const findNav = findOpen && matches.length > 0;
   const drawerInert = !isWide && !drawerOpen;
 
   let content: ReactNode;
@@ -1196,147 +1680,234 @@ export function App() {
 
   return (
     <DiffActionsContext.Provider value={actions}>
-      <style>{paletteCss(palette)}</style>
-      <div className={`app${isWide ? ' wide' : ''}`}>
-        <TopBar
-          title={branchTitle}
-          subtitle={comparison}
-          onOpenDrawer={() => setDrawerOpen(true)}
-          onRefresh={refresh}
-          refreshing={loading}
-          stale={stale}
-          commentCount={review.comments.length}
-          onOpenReview={() => setSheet('review')}
-          menuItems={menuItems}
-          progress={files.length ? viewedCount / files.length : 0}
-        />
-        {!isWide && drawerOpen ? (
-          <div
-            className="drawer-backdrop"
-            onClick={() => setDrawerOpen(false)}
+      <FindContext.Provider value={findState}>
+        <style>{paletteCss(palette)}</style>
+        <div className={`app${isWide ? ' wide' : ''}`}>
+          <TopBar
+            title={branchTitle}
+            subtitle={comparison}
+            onOpenDrawer={() => setDrawerOpen(true)}
+            onRefresh={refresh}
+            refreshing={loading}
+            stale={stale}
+            commentCount={review.comments.length}
+            onOpenReview={() => setSheet('review')}
+            menuItems={menuItems}
+            progress={files.length ? viewedCount / files.length : 0}
+            onFind={() => openFind(selectedText())}
+            onSearchRepo={() => openRepoSearch(selectedText() ?? '')}
+            findBar={
+              findBarShown ? (
+                <FindBar
+                  query={findQuery}
+                  onQuery={(value) => {
+                    setFindQuery(value);
+                    setFindCurrent(null);
+                  }}
+                  index={currentMatchIndex}
+                  count={matches.length}
+                  searching={remotePending || findQuery !== deferredFind}
+                  changedOnly={changedOnly}
+                  onChangedOnly={(value) => {
+                    setChangedOnly(value);
+                    setFindCurrent(null);
+                  }}
+                  onPrev={() => stepMatch(-1)}
+                  onNext={() => stepMatch(1)}
+                  onClose={closeFind}
+                  inputRef={findInput}
+                  label="Find in diff"
+                  onSearchRepo={() => openRepoSearch(findQuery)}
+                />
+              ) : null
+            }
           />
-        ) : null}
-        <aside
-          className={`drawer${showDrawer ? ' open' : ''}${isWide ? ' persistent' : ''}`}
-          aria-label="Worktrees and files"
-          aria-hidden={drawerInert}
-          inert={drawerInert}
-          onTouchStart={(event) => {
-            const touch = event.touches[0];
-            if (touch) swipe.current = { x: touch.clientX, y: touch.clientY };
-          }}
-          onTouchEnd={(event) => {
-            const touch = event.changedTouches[0];
-            const start = swipe.current;
-            swipe.current = null;
-            if (!touch || !start || isWide) return;
-            const dx = touch.clientX - start.x;
-            const dy = touch.clientY - start.y;
-            if (dx < -70 && Math.abs(dy) < 50) setDrawerOpen(false);
-          }}
-        >
-          <div className="drawer-header">
-            <span className="drawer-repo">{meta?.repoName ?? 'Loading…'}</span>
-            {!isWide ? (
-              <button
-                type="button"
-                className="icon-button"
-                aria-label="Close"
-                onClick={() => setDrawerOpen(false)}
-              >
-                <X size={20} />
+          {!isWide && drawerOpen ? (
+            <div
+              className="drawer-backdrop"
+              onClick={() => setDrawerOpen(false)}
+            />
+          ) : null}
+          <aside
+            className={`drawer${showDrawer ? ' open' : ''}${isWide ? ' persistent' : ''}`}
+            aria-label="Worktrees and files"
+            aria-hidden={drawerInert}
+            inert={drawerInert}
+            onTouchStart={(event) => {
+              const touch = event.touches[0];
+              if (touch) swipe.current = { x: touch.clientX, y: touch.clientY };
+            }}
+            onTouchEnd={(event) => {
+              const touch = event.changedTouches[0];
+              const start = swipe.current;
+              swipe.current = null;
+              if (!touch || !start || isWide) return;
+              const dx = touch.clientX - start.x;
+              const dy = touch.clientY - start.y;
+              if (dx < -70 && Math.abs(dy) < 50) setDrawerOpen(false);
+            }}
+          >
+            <div className="drawer-header">
+              <span className="drawer-repo">
+                {meta?.repoName ?? 'Loading…'}
+              </span>
+              {!isWide ? (
+                <button
+                  type="button"
+                  className="icon-button"
+                  aria-label="Close"
+                  onClick={() => setDrawerOpen(false)}
+                >
+                  <X size={20} />
+                </button>
+              ) : null}
+            </div>
+            <div className="drawer-scroll">
+              {meta ? (
+                <WorktreePicker
+                  worktrees={meta.worktrees}
+                  current={view.worktree}
+                  onSelect={selectWorktree}
+                />
+              ) : null}
+              <div className="drawer-section">
+                <div className="section-header">
+                  <h3>Compare</h3>
+                </div>
+                <CompareControls
+                  layers={view.layers}
+                  onLayers={setLayers}
+                  baseName={baseName}
+                  baseInfo={diff?.base ?? null}
+                  range={view.range}
+                  onRange={setRange}
+                  onPickBase={() => setSheet('base')}
+                  ignoreWhitespace={view.ignoreWhitespace}
+                  onWhitespace={(value) =>
+                    setView((current) => ({
+                      ...current,
+                      ignoreWhitespace: value,
+                    }))
+                  }
+                />
+              </div>
+              <div className="drawer-section">
+                <FileList
+                  files={files}
+                  viewed={viewedStates}
+                  commentCounts={commentCounts}
+                  currentPath={currentPath}
+                  onSelect={selectFromList}
+                  repoPaths={
+                    repoPaths?.key === pathsKey ? repoPaths.paths : null
+                  }
+                  onNeedPaths={loadPaths}
+                  onOpenPath={(path) => openViewer(path, null, 'push')}
+                />
+              </div>
+            </div>
+          </aside>
+          <main className="content">
+            {stale ? (
+              <button type="button" className="stale-pill" onClick={refresh}>
+                <RefreshCw size={14} /> New changes. Tap to refresh.
               </button>
             ) : null}
-          </div>
-          <div className="drawer-scroll">
-            {meta ? (
-              <WorktreePicker
-                worktrees={meta.worktrees}
-                current={view.worktree}
-                onSelect={selectWorktree}
-              />
-            ) : null}
-            <div className="drawer-section">
-              <div className="section-header">
-                <h3>Compare</h3>
-              </div>
-              <CompareControls
-                layers={view.layers}
-                onLayers={setLayers}
-                baseName={baseName}
-                baseInfo={diff?.base ?? null}
-                range={view.range}
-                onRange={setRange}
-                onPickBase={() => setSheet('base')}
-                ignoreWhitespace={view.ignoreWhitespace}
-                onWhitespace={(value) =>
-                  setView((current) => ({
-                    ...current,
-                    ignoreWhitespace: value,
-                  }))
-                }
-              />
+            {content}
+          </main>
+          {(files.length > 1 || findNav) && !composer && !viewer ? (
+            <div
+              className={`float-nav${findNav ? ' find-nav' : ''}`}
+              role="group"
+              aria-label={findNav ? 'Match navigation' : 'File navigation'}
+            >
+              <button
+                type="button"
+                aria-label={findNav ? 'Go to previous match' : 'Previous file'}
+                onClick={() => (findNav ? stepMatch(-1) : stepFile(-1))}
+              >
+                <ArrowUp size={18} />
+              </button>
+              <button
+                type="button"
+                aria-label={findNav ? 'Go to next match' : 'Next file'}
+                onClick={() => (findNav ? stepMatch(1) : stepFile(1))}
+              >
+                <ArrowDown size={18} />
+              </button>
             </div>
-            <div className="drawer-section">
-              <FileList
-                files={files}
-                viewed={viewedStates}
-                commentCounts={commentCounts}
-                currentPath={currentPath}
-                onSelect={selectFile}
-              />
-            </div>
-          </div>
-        </aside>
-        <main className="content">
-          {stale ? (
-            <button type="button" className="stale-pill" onClick={refresh}>
-              <RefreshCw size={14} /> New changes. Tap to refresh.
-            </button>
           ) : null}
-          {content}
-        </main>
-        {files.length > 1 && !composer ? (
-          <div className="float-nav" role="group" aria-label="File navigation">
-            <button
-              type="button"
-              aria-label="Previous file"
-              onClick={() => stepFile(-1)}
-            >
-              <ArrowUp size={18} />
-            </button>
-            <button
-              type="button"
-              aria-label="Next file"
-              onClick={() => stepFile(1)}
-            >
-              <ArrowDown size={18} />
-            </button>
-          </div>
-        ) : null}
-        <Toasts />
-        <SettingsSheet open={sheet === 'settings'} onClose={closeSheet} />
-        <ReviewSheet
-          open={sheet === 'review'}
-          onClose={closeSheet}
-          review={review}
-          scope={reviewScope}
-          markdown={markdown}
-          presentPaths={presentPaths}
-          onJump={jumpToComment}
-        />
-        <BaseSheet
-          open={sheet === 'base'}
-          onClose={closeSheet}
-          branches={branches?.branches ?? null}
-          current={baseName}
-          defaultBase={branches?.defaultBase ?? null}
-          onSelect={selectBase}
-        />
-      </div>
+          {viewer ? (
+            <FileViewer
+              key={viewer.path}
+              path={viewer.path}
+              line={viewer.line}
+              view={diffView ?? view}
+              inDiff={presentPaths.has(viewer.path)}
+              isWide={isWide}
+              active={!searchOpen && !sheet && !(drawerOpen && !isWide)}
+              comments={commentsByPath.get(viewer.path) ?? emptyComments}
+              findRequest={viewerFind}
+              onClose={() => closeViewer()}
+              onShowChanges={() => {
+                const path = viewer.path;
+                closeViewer(() => selectFile(path));
+              }}
+              onOpenDrawer={() => setDrawerOpen(true)}
+              onLang={rememberLang}
+            />
+          ) : null}
+          {searchOpen ? (
+            <RepoSearch
+              view={diffView ?? view}
+              initialQuery={searchOpen.query}
+              isWide={isWide}
+              changedPaths={presentPaths}
+              onOpen={(path, line) =>
+                openViewer(
+                  path,
+                  line,
+                  historyLayer() === 'search' ? 'replace' : 'push',
+                )
+              }
+              onClose={closeRepoSearch}
+            />
+          ) : (
+            <SelectionBar
+              findLabel={viewer ? 'Find in file' : 'Find in diff'}
+              onFind={(text) => {
+                if (viewer) setViewerFind({ query: text, nonce: Date.now() });
+                else openFind(text);
+              }}
+              onSearchRepo={openRepoSearch}
+            />
+          )}
+          <Toasts />
+          <SettingsSheet open={sheet === 'settings'} onClose={closeSheet} />
+          <ReviewSheet
+            open={sheet === 'review'}
+            onClose={closeSheet}
+            review={review}
+            scope={reviewScope}
+            markdown={markdown}
+            presentPaths={presentPaths}
+            onJump={jumpToComment}
+          />
+          <BaseSheet
+            open={sheet === 'base'}
+            onClose={closeSheet}
+            branches={branches?.branches ?? null}
+            current={baseName}
+            defaultBase={branches?.defaultBase ?? null}
+            onSelect={selectBase}
+          />
+        </div>
+      </FindContext.Provider>
     </DiffActionsContext.Provider>
   );
 }
 
 const emptyComments: ReviewComment[] = [];
+const emptyRemote = new Map<string, RemoteHits>();
+const emptyMatches: FindMatch[] = [];
 const emptyCommits: Commit[] = [];

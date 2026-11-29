@@ -1,0 +1,296 @@
+import { expect, test, type Page } from '@playwright/test';
+import { fileSection, moreMenu, openApp, openDrawer } from './helpers.ts';
+
+async function openFind(page: Page, query: string) {
+  await page.getByRole('button', { name: 'Find in diff' }).click();
+  const input = page.getByRole('searchbox', { name: 'Find in diff' });
+  await expect(input).toBeFocused();
+  await input.fill(query);
+  return input;
+}
+
+function findCount(page: Page) {
+  return page.locator('.find-bar .find-count');
+}
+
+async function openOtherFile(page: Page, filter: string, name: string) {
+  await openDrawer(page);
+  await page.getByLabel('Filter files').fill(filter);
+  await page
+    .locator('.other-files .file-row', { hasText: name })
+    .first()
+    .click();
+  await expect(page.locator('.viewer')).toBeVisible();
+}
+
+async function selectText(page: Page, path: string, text: string) {
+  await page.evaluate(
+    ({ path, text }) => {
+      const section = document.querySelector(`.file[data-path="${path}"]`);
+      const spans = section ? [...section.querySelectorAll('.code span')] : [];
+      const span = spans.find((element) => element.textContent === text);
+      if (!span) throw new Error(`No span with ${text}`);
+      const range = document.createRange();
+      range.selectNodeContents(span);
+      const selection = document.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    },
+    { path, text },
+  );
+}
+
+test('finds text in the diff and steps between matches', async ({ page }) => {
+  await openApp(page);
+  await openFind(page, 'retries');
+  await expect(findCount(page)).toHaveText('1 of 2');
+  const server = fileSection(page, 'src/server.ts');
+  await expect(server.locator('mark.find-hit')).toHaveCount(2);
+  await expect(server.locator('mark.find-current')).toHaveCount(1);
+  await expect(server.locator('mark.find-current')).toBeInViewport();
+  await expect(
+    server.locator('.ln-del mark.find-current', { hasText: 'retries' }),
+  ).toHaveCount(1);
+  await page.getByRole('button', { name: 'Go to next match' }).click();
+  await expect(findCount(page)).toHaveText('2 of 2');
+  await expect(
+    server.locator('.ln-add mark.find-current', { hasText: 'retries' }),
+  ).toHaveCount(1);
+  await page.getByRole('button', { name: 'Go to next match' }).click();
+  await expect(findCount(page)).toHaveText('1 of 2');
+  await page.getByRole('button', { name: 'Close find' }).click();
+  await expect(page.locator('mark.find-hit')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Next file' })).toBeVisible();
+});
+
+test('matches exact text with smart case', async ({ page }) => {
+  await openApp(page);
+  const input = await openFind(page, 'cleartimeout');
+  await expect(findCount(page)).toHaveText('1 of 1');
+  await input.fill('ClearTimeout');
+  await expect(findCount(page)).toHaveText('No results');
+  await input.fill('clearTimeot');
+  await expect(findCount(page)).toHaveText('No results');
+});
+
+test('limits matches to changed lines', async ({ page }) => {
+  await openApp(page);
+  await openFind(page, 'timeoutMs');
+  await expect(findCount(page)).toHaveText('1 of 1');
+  await page.getByRole('button', { name: 'Changed lines only' }).click();
+  await expect(findCount(page)).toHaveText('No results');
+  await page.getByRole('button', { name: 'Changed lines only' }).click();
+  await expect(findCount(page)).toHaveText('1 of 1');
+});
+
+test('opens a viewed file for a match and collapses it again after', async ({
+  page,
+}) => {
+  await openApp(page);
+  const server = fileSection(page, 'src/server.ts');
+  await server.locator('.viewed-toggle').click();
+  await expect(server).toHaveClass(/collapsed/);
+  const input = await openFind(page, 'retries');
+  await expect(findCount(page)).toHaveText('1 of 2');
+  await expect(server).not.toHaveClass(/collapsed/);
+  await expect(server.locator('mark.find-current')).toBeInViewport();
+  await input.fill('clearTimeout');
+  await expect(findCount(page)).toHaveText('1 of 1');
+  await expect(server).toHaveClass(/collapsed/);
+  await expect(
+    fileSection(page, 'src/timers.ts').locator('mark.find-current'),
+  ).toBeInViewport();
+  await expect(server.getByLabel('Mark src/server.ts as viewed')).toBeChecked();
+});
+
+test('collapses a file opened by find once you scroll away', async ({
+  page,
+}) => {
+  await openApp(page);
+  const server = fileSection(page, 'src/server.ts');
+  await server.locator('.viewed-toggle').click();
+  await openFind(page, 'retries');
+  await expect(server).not.toHaveClass(/collapsed/);
+  await page.getByRole('button', { name: 'Close find' }).click();
+  await expect(server).not.toHaveClass(/collapsed/);
+  await page.evaluate(() =>
+    window.scrollTo({ top: document.documentElement.scrollHeight }),
+  );
+  await expect(server).toHaveClass(/collapsed/);
+});
+
+test('searches large and generated files that are not loaded', async ({
+  page,
+}) => {
+  await openApp(page);
+  const big = fileSection(page, 'data/big.txt');
+  await expect(big.getByRole('button', { name: 'Load diff' })).toBeVisible();
+  const input = await openFind(page, 'line 2399:');
+  await expect(findCount(page)).toHaveText('1 of 2');
+  await expect(big.getByRole('button', { name: 'Load diff' })).toHaveCount(0);
+  await expect(big.locator('mark.find-current')).toBeInViewport();
+  await input.fill('pkg-305@');
+  await expect(findCount(page)).toHaveText('1 of 1');
+  const lock = fileSection(page, 'pnpm-lock.yaml');
+  await expect(lock.locator('mark.find-current')).toBeInViewport();
+});
+
+test('lists files outside the diff in the filter', async ({ page }) => {
+  await openApp(page);
+  await openDrawer(page);
+  await page.getByLabel('Filter files').fill('format');
+  await expect(page.locator('.drawer .file-row:not(.other)')).toHaveCount(0);
+  await expect(page.locator('.list-divider')).toHaveText(
+    'Files not in this diff',
+  );
+  await expect(page.locator('.other-files .file-row')).toHaveText([
+    'format.tssrc/utils',
+  ]);
+  await page.getByLabel('Filter files').fill('server');
+  await expect(page.locator('.drawer .file-row:not(.other)')).toHaveCount(1);
+  await expect(page.locator('.other-files')).toContainText(
+    'No other files match.',
+  );
+});
+
+test('opens a file outside the diff and closes it with back', async ({
+  page,
+}) => {
+  await openApp(page);
+  await openOtherFile(page, 'format', 'format.ts');
+  const viewer = page.locator('.viewer');
+  await expect(viewer.locator('.viewer-subtitle')).toHaveText(
+    'Not in this diff · 7 lines',
+  );
+  await expect(viewer.locator('.ln[data-line="5"]')).toContainText(
+    'export function percent',
+  );
+  await expect(page).toHaveURL(/file=src%2Futils%2Fformat\.ts/);
+  await page.goBack();
+  await expect(viewer).toHaveCount(0);
+  await expect(page).not.toHaveURL(/file=/);
+  await expect(page.locator('.file').first()).toBeVisible();
+});
+
+test('opens the viewer straight from a link', async ({ page }) => {
+  await openApp(page);
+  const url = new URL(page.url());
+  url.searchParams.set('file', 'src/utils/format.ts');
+  url.searchParams.set('line', '6');
+  await page.goto(url.toString());
+  await expect(page.locator('.viewer .ln-target')).toHaveAttribute(
+    'data-line',
+    '6',
+  );
+  await page.getByRole('button', { name: 'Close file' }).click();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/file=/);
+});
+
+test('searches the repo and opens a result at its line', async ({ page }) => {
+  await openApp(page);
+  await moreMenu(page, 'Search repo');
+  const input = page.getByRole('searchbox', {
+    name: 'Search text in the repo',
+  });
+  await expect(input).toBeFocused();
+  await input.fill('toFixed');
+  await expect(page.locator('.search-status')).toContainText(
+    '1 result in 1 file',
+  );
+  await expect(page.locator('.result-file')).toContainText(
+    'src/utils/format.ts',
+  );
+  await page.locator('.result-row').first().click();
+  await expect(page.locator('.search-overlay')).toHaveCount(0);
+  await expect(page.locator('.viewer .ln-target')).toHaveAttribute(
+    'data-line',
+    '2',
+  );
+  await expect(page.locator('.viewer .ln-target')).toBeInViewport();
+  await page.goBack();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(page.locator('.search-overlay')).toHaveCount(0);
+});
+
+test('marks files in the diff in repo search results', async ({ page }) => {
+  await openApp(page);
+  await moreMenu(page, 'Search repo');
+  await page
+    .getByRole('searchbox', { name: 'Search text in the repo' })
+    .fill('Timeout');
+  await expect(page.locator('.result-row')).toHaveCount(2);
+  await expect(page.locator('.result-file')).toHaveText([
+    'src/timers.tschanged',
+  ]);
+  await page.getByRole('button', { name: 'Close search' }).click();
+  await expect(page.locator('.search-overlay')).toHaveCount(0);
+});
+
+test('comments on a file outside the diff', async ({ page }) => {
+  await openApp(page);
+  await openOtherFile(page, 'format', 'format.ts');
+  const viewer = page.locator('.viewer');
+  await viewer.locator('.ln[data-line="2"] .gutter').click();
+  await viewer.locator('.ln[data-line="3"] .gutter').click();
+  await expect(viewer.locator('.composer-label')).toContainText(
+    'Comment on lines 2 to 3',
+  );
+  await viewer.locator('.composer textarea').fill('Round here instead.');
+  await viewer.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(viewer.locator('.comment-card')).toContainText(
+    'Round here instead.',
+  );
+  await expect(viewer.locator('.gutter.has-comment')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Close file' }).click();
+  await expect(page.locator('.count-badge')).toHaveText('1');
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await expect(page.locator('.review-group')).toContainText('not in this diff');
+  await page.getByRole('button', { name: 'Markdown' }).click();
+  const markdown = page.locator('.review-preview');
+  await expect(markdown).toContainText('### `src/utils/format.ts`');
+  await expect(markdown).toContainText('**Lines 2-3**');
+  await expect(markdown).toContainText('```diff ts');
+  await expect(markdown).toContainText('return value.toFixed(digits);');
+  await page.getByRole('button', { name: 'Comments', exact: true }).click();
+  await page.locator('.review-item').first().click();
+  await expect(page.locator('.viewer .ln-target')).toHaveAttribute(
+    'data-line',
+    '3',
+  );
+});
+
+test('finds text inside the file viewer', async ({ page }) => {
+  await openApp(page);
+  await openOtherFile(page, 'format', 'format.ts');
+  await page.getByRole('button', { name: 'Find in file' }).click();
+  const input = page.getByRole('searchbox', { name: 'Find in file' });
+  await input.fill('value');
+  await expect(page.locator('.viewer .find-count')).toHaveText('1 of 4');
+  await input.press('Enter');
+  await expect(page.locator('.viewer .find-count')).toHaveText('2 of 4');
+  await expect(page.locator('.viewer mark.find-hit')).toHaveCount(4);
+  await input.press('Escape');
+  await expect(page.locator('.viewer mark.find-hit')).toHaveCount(0);
+  await expect(page.locator('.viewer')).toBeVisible();
+});
+
+test('offers search for selected text', async ({ page }) => {
+  await openApp(page);
+  await selectText(page, 'src/timers.ts', 'clearTimeout');
+  const bar = page.getByRole('toolbar', { name: 'Selected text' });
+  await expect(bar).toBeVisible();
+  await bar.getByRole('button', { name: 'Find in diff' }).click();
+  await expect(bar).toHaveCount(0);
+  await expect(
+    page.getByRole('searchbox', { name: 'Find in diff' }),
+  ).toHaveValue('clearTimeout');
+  await expect(findCount(page)).toHaveText('1 of 1');
+  await page.getByRole('button', { name: 'Close find' }).click();
+  await selectText(page, 'src/timers.ts', 'clearTimeout');
+  await bar.getByRole('button', { name: 'Search repo' }).click();
+  await expect(
+    page.getByRole('searchbox', { name: 'Search text in the repo' }),
+  ).toHaveValue('clearTimeout');
+  await expect(page.locator('.result-row')).toHaveCount(1);
+});

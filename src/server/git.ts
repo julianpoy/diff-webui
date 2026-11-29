@@ -100,3 +100,76 @@ export async function resolveHead(cwd: string): Promise<string | null> {
   const out = await gitMaybe(['rev-parse', '--verify', '-q', 'HEAD'], { cwd });
   return out ? out.trim() : null;
 }
+
+export interface RecordOptions {
+  cwd: string;
+  limit: number;
+  signal?: AbortSignal;
+  okCodes?: number[];
+}
+
+export function gitRecords(
+  args: string[],
+  options: RecordOptions,
+): Promise<{ records: Buffer[]; truncated: boolean }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn('git', [...baseConfig, ...args], {
+      cwd: options.cwd,
+      env: gitEnv,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    const records: Buffer[] = [];
+    const errChunks: Buffer[] = [];
+    let pending: Buffer = Buffer.alloc(0);
+    let done = false;
+    const finish = (truncated: boolean) => {
+      if (done) return;
+      done = true;
+      options.signal?.removeEventListener('abort', onAbort);
+      child.kill();
+      resolve({ records, truncated });
+    };
+    const onAbort = () => finish(false);
+    options.signal?.addEventListener('abort', onAbort);
+    child.stdout.on('data', (chunk: Buffer) => {
+      if (done) return;
+      pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
+      let start = 0;
+      let index = pending.indexOf(10, start);
+      while (index !== -1) {
+        if (records.length === options.limit) {
+          finish(true);
+          return;
+        }
+        records.push(pending.subarray(start, index));
+        start = index + 1;
+        index = pending.indexOf(10, start);
+      }
+      pending = pending.subarray(start);
+    });
+    child.stderr.on('data', (chunk: Buffer) => errChunks.push(chunk));
+    child.on('error', (error) => {
+      if (!done) {
+        done = true;
+        reject(error);
+      }
+    });
+    child.on('close', (code) => {
+      if (done) return;
+      const okCodes = options.okCodes ?? [0];
+      if (code !== null && okCodes.includes(code)) {
+        if (pending.length && records.length === options.limit) {
+          finish(true);
+          return;
+        }
+        if (pending.length) records.push(pending);
+        finish(false);
+        return;
+      }
+      done = true;
+      options.signal?.removeEventListener('abort', onAbort);
+      reject(new GitError(args, code, Buffer.concat(errChunks).toString()));
+    });
+    if (options.signal?.aborted) finish(false);
+  });
+}

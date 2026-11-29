@@ -16,6 +16,7 @@ import {
   type FileDiffResponse,
   type LinesResponse,
   type MetaResponse,
+  type PathsResponse,
 } from '../shared/schema.ts';
 import {
   assertListed,
@@ -32,6 +33,7 @@ import {
 } from './diff.ts';
 import { GitError } from './git.ts';
 import { getPalette } from './highlight.ts';
+import { grepRepo, listPaths, searchDiff } from './search.ts';
 import { stageHunk, stagePaths } from './stage.ts';
 import type { WorktreeRegistry } from './worktrees.ts';
 
@@ -211,6 +213,30 @@ export function createApp(options: AppOptions) {
     const result = await contextLines(params, requiredPath(c), start, end);
     const body: LinesResponse = { ...result, palette: getPalette() };
     return c.json(body);
+  });
+
+  function requiredQuery(c: Context): string {
+    const query = c.req.query('q') ?? '';
+    if (!query || query.length > 500 || query.includes('\n'))
+      throw new RequestError(400, 'Invalid search');
+    return query;
+  }
+
+  app.get('/api/paths', async (c) => {
+    const body: PathsResponse = { paths: await listPaths(await paramsFrom(c)) };
+    return c.json(body);
+  });
+
+  app.get('/api/grep', async (c) => {
+    const params = await paramsFrom(c);
+    return c.json(await grepRepo(params, requiredQuery(c), c.req.raw.signal));
+  });
+
+  app.get('/api/diff-search', async (c) => {
+    const params = await paramsFrom(c);
+    const paths = c.req.queries('p') ?? [];
+    if (paths.length > 500) throw new RequestError(400, 'Too many paths');
+    return c.json(await searchDiff(params, paths, requiredQuery(c)));
   });
 
   app.get('/api/blob', async (c) => {

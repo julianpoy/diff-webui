@@ -175,7 +175,23 @@ export function SettingsSheet({
             <dt>
               <kbd>n</kbd>
             </dt>
-            <dd>Next unviewed file</dd>
+            <dd>Next unviewed file, or next match while finding</dd>
+            <dt>
+              <kbd>N</kbd>
+            </dt>
+            <dd>Previous match while finding</dd>
+            <dt>
+              <kbd>Ctrl</kbd> <kbd>F</kbd> or <kbd>/</kbd>
+            </dt>
+            <dd>Find in the diff, or in the open file</dd>
+            <dt>
+              <kbd>Space</kbd> <kbd>s</kbd> <kbd>g</kbd>
+            </dt>
+            <dd>Search text in the repo</dd>
+            <dt>
+              <kbd>Space</kbd> <kbd>s</kbd> <kbd>f</kbd>
+            </dt>
+            <dd>Find a file by name</dd>
             <dt>
               <kbd>r</kbd>
             </dt>
@@ -332,7 +348,9 @@ export function ReviewSheet({
           {grouped.map(([path, comments]) => (
             <section key={path} className="review-group">
               <h3 title={path}>
-                <span>{path}</span>
+                <span>
+                  <bdi>{path}</bdi>
+                </span>
                 {presentPaths.has(path) ? null : (
                   <span className="badge">not in this diff</span>
                 )}

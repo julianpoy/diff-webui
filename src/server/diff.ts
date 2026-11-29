@@ -25,9 +25,9 @@ import { parseDiff, type ParsedFile, type RawHunk } from './parse.ts';
 import { wordMarks, type Marks } from './wordDiff.ts';
 
 export class RequestError extends Error {
-  readonly status: 400 | 404 | 409;
+  readonly status: 400 | 404 | 409 | 415;
 
-  constructor(status: 400 | 404 | 409, message: string) {
+  constructor(status: 400 | 404 | 409 | 415, message: string) {
     super(message);
     this.status = status;
   }
@@ -1062,20 +1062,27 @@ export async function contextLines(
   path: string,
   start: number,
   end: number,
-): Promise<{ start: number; lines: Segment[][]; total: number }> {
+): Promise<{
+  start: number;
+  lines: Segment[][];
+  total: number;
+  lang: string | null;
+}> {
   const ctx = await sideContext(params);
   const toEnd = diffEnds(params.layers)?.to ?? 'worktree';
   if (toEnd === 'worktree') await assertListed(params.cwd, path);
   const content = await readSide(params.cwd, toEnd, path, ctx);
   if (!content) throw new RequestError(404, 'File not found');
+  if (content.subarray(0, 8000).includes(0))
+    throw new RequestError(415, 'Binary file');
   const text = content.toString('utf8');
   const all = text.split('\n');
   if (text.endsWith('\n')) all.pop();
   const total = all.length;
   const from = Math.max(1, start);
   const to = Math.min(total, end);
-  if (to < from) return { start: from, lines: [], total };
   const lang = detectLanguage(path);
+  if (to < from) return { start: from, lines: [], total, lang };
   const prefixStart = to > 4000 ? from : 1;
   const source = all
     .slice(prefixStart - 1, to)
@@ -1085,7 +1092,7 @@ export async function contextLines(
   const lines = tokens
     .slice(from - prefixStart)
     .map((line) => toSegments(line, []));
-  return { start: from, lines, total };
+  return { start: from, lines, total, lang };
 }
 
 export function rawHunkPatch(

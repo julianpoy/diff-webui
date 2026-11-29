@@ -2,6 +2,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  FileText,
   Folder,
   FolderTree,
   List,
@@ -9,8 +10,9 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { DiffFile } from '../../shared/schema.ts';
+import { matcher } from '../../shared/search.ts';
 import { updateSettings, useSettings } from '../state/settings.ts';
 import type { ViewedState } from './FileDiff.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
@@ -21,6 +23,81 @@ interface FileListProps {
   commentCounts: Map<string, number>;
   currentPath: string | null;
   onSelect: (path: string) => void;
+  repoPaths: string[] | null;
+  onNeedPaths: () => void;
+  onOpenPath: (path: string) => void;
+}
+
+const otherStep = 50;
+
+function splitDir(path: string): [string | null, string] {
+  const slash = path.lastIndexOf('/');
+  return slash === -1
+    ? [null, path]
+    : [path.slice(0, slash), path.slice(slash + 1)];
+}
+
+function OtherFiles({
+  paths,
+  query,
+  onOpen,
+}: {
+  paths: string[] | null;
+  query: string;
+  onOpen: (path: string) => void;
+}) {
+  const [shown, setShown] = useState({ query, count: otherStep });
+  const count = shown.query === query ? shown.count : otherStep;
+  return (
+    <div className="other-files">
+      <div className="list-divider" role="separator">
+        <span>Files not in this diff</span>
+      </div>
+      {paths === null ? (
+        <p className="muted empty-list">Loading…</p>
+      ) : paths.length === 0 ? (
+        <p className="muted empty-list">No other files match.</p>
+      ) : (
+        <>
+          <ul className="file-tree flat">
+            {paths.slice(0, count).map((path) => {
+              const [dir, name] = splitDir(path);
+              return (
+                <li key={path}>
+                  <button
+                    type="button"
+                    className="file-row other"
+                    style={{ paddingLeft: '12px' }}
+                    onClick={() => onOpen(path)}
+                    title={path}
+                  >
+                    <FileText size={16} className="other-icon" />
+                    <span className="file-row-text">
+                      <span className="file-row-name">{name}</span>
+                      {dir ? (
+                        <span className="file-row-dir">
+                          <bdi>{dir}</bdi>
+                        </span>
+                      ) : null}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {paths.length > count ? (
+            <button
+              type="button"
+              className="text-button show-more"
+              onClick={() => setShown({ query, count: count + otherStep })}
+            >
+              Show more ({(paths.length - count).toLocaleString()} left)
+            </button>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
 }
 
 interface TreeFolder {
@@ -110,7 +187,11 @@ function FileRow({
         <StatusIcon status={file.status} />
         <span className="file-row-text">
           <span className="file-row-name">{label}</span>
-          {dir ? <span className="file-row-dir">{dir}</span> : null}
+          {dir ? (
+            <span className="file-row-dir">
+              <bdi>{dir}</bdi>
+            </span>
+          ) : null}
         </span>
         {comments > 0 ? (
           <span
@@ -203,14 +284,22 @@ function TreeView({
 export function FileList(props: FileListProps) {
   const settings = useSettings();
   const [filter, setFilter] = useState('');
-  const query = filter.trim().toLowerCase();
+  const query = filter.trim();
+  const find = useMemo(() => matcher(query), [query]);
   const filtered = useMemo(
     () =>
-      query
-        ? props.files.filter((file) => file.path.toLowerCase().includes(query))
-        : props.files,
-    [props.files, query],
+      find ? props.files.filter((file) => find.test(file.path)) : props.files,
+    [props.files, find],
   );
+  const { repoPaths, onNeedPaths } = props;
+  useEffect(() => {
+    if (query && !repoPaths) onNeedPaths();
+  }, [query, repoPaths, onNeedPaths]);
+  const others = useMemo(() => {
+    if (!find || !repoPaths) return null;
+    const inDiff = new Set(props.files.map((file) => file.path));
+    return repoPaths.filter((path) => !inDiff.has(path) && find.test(path));
+  }, [find, repoPaths, props.files]);
   const tree = useMemo(() => buildTree(filtered), [filtered]);
   const viewedCount = props.files.filter(
     (file) => props.viewed.get(file.path) === 'viewed',
@@ -249,15 +338,26 @@ export function FileList(props: FileListProps) {
           </button>
         </div>
       </div>
-      {props.files.length > 6 ? (
+      <div className="filter-bar">
         <div className="filter-box">
           <Search size={14} />
           <input
+            id="file-filter"
             type="search"
             value={filter}
             placeholder="Filter files"
             aria-label="Filter files"
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
             onChange={(event) => setFilter(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape' && filter) {
+                event.stopPropagation();
+                setFilter('');
+              }
+            }}
           />
           {filter ? (
             <button
@@ -270,10 +370,12 @@ export function FileList(props: FileListProps) {
             </button>
           ) : null}
         </div>
-      ) : null}
+      </div>
       {filtered.length === 0 ? (
         <p className="muted empty-list">
-          {props.files.length === 0 ? 'No changed files.' : 'No files match.'}
+          {props.files.length === 0
+            ? 'No changed files.'
+            : 'No changed files match.'}
         </p>
       ) : showTree ? (
         <TreeView nodes={tree} depth={0} props={props} />
@@ -294,6 +396,9 @@ export function FileList(props: FileListProps) {
           })}
         </ul>
       )}
+      {query ? (
+        <OtherFiles paths={others} query={query} onOpen={props.onOpenPath} />
+      ) : null}
     </div>
   );
 }

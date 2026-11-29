@@ -230,7 +230,9 @@ function FileBody({
   const split = useSplitView();
   const fileComments = comments.filter((comment) => comment.side === 'file');
   const composer =
-    actions.composer?.path === file.path ? actions.composer : null;
+    actions.composer?.path === file.path && actions.composer.origin === 'diff'
+      ? actions.composer
+      : null;
   const fileComposer = composer?.side === 'file' ? composer : null;
   const badges: string[] = [];
   if (file.oldPath && file.similarity !== null) {
@@ -310,7 +312,7 @@ function FileBody({
       {fileComments.length > 0 || fileComposer ? (
         <div className="file-comments">
           <CommentThread
-            file={file}
+            origin="diff"
             comments={fileComments}
             composer={fileComposer}
             snippet={[]}
@@ -367,6 +369,7 @@ export const FileDiff = memo(function FileDiff({
           end: 0,
           editingId: null,
           initialBody: '',
+          origin: 'diff',
         });
       },
     },

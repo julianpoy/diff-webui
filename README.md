@@ -87,7 +87,13 @@ The server has no auth of its own. Without `--allow-staging` it only runs read-o
 - Before and after previews for changed images.
 - Detects new changes on disk every few seconds and offers a refresh, or refreshes automatically if you turn that on.
 - With `--allow-staging`: stage or unstage a file from its menu, all shown files from the top menu, or a single hunk when the view shows only unstaged or only staged changes.
-- Keyboard shortcuts on desktop: `j` and `k` move between files, `v` toggles viewed, `n` jumps to the next unviewed file, `r` refreshes, `f` opens the file list.
+- Find in the diff: the search button, `Ctrl+F` or `/` opens a find bar under the top bar. Matches are marked in the code, with a count and up and down buttons. On phones the floating up and down buttons step through the matches while the find bar is open. On desktop use `Enter` and `Shift+Enter` in the field, or `n` and `N` outside it. Every file is searched, also large and generated files that are not loaded yet. A collapsed or viewed file opens for a match and collapses again when you move to a match in another file or scroll away from it. A toggle limits matches to changed lines.
+- All searches match the exact text you type, with smart case: lowercase text ignores case, and text with a capital letter matches case exactly.
+- The file filter in the drawer also lists matching files that are not in the diff, under a "Files not in this diff" divider. Tap one to open it in the file viewer.
+- Search the repo (the search button next to find on wide screens, **Search repo** in the top menu, or `Space s g`): an overlay that runs `git grep` as you type, with the results grouped by file. On wide screens the selected result shows in a preview pane. Use the arrow keys or `Ctrl+N` and `Ctrl+P` to move and `Enter` to open. Untracked files are searched and ignored files are skipped. When older commits are selected it searches the files as they were at the last selected commit.
+- File viewer: opens any file of the repo with highlighting and line numbers, at the line of a search result. It has its own find, a **Show changes** button for files in the diff, and line comments that go into the review like any other comment. The back button or a back swipe closes it, and the URL links straight to the file and line.
+- Select text in the diff or the file viewer to get a bar with **Find in diff** and **Search repo** for that text. Opening find or repo search also starts with the selected text.
+- Keyboard shortcuts on desktop: `j` and `k` move between files, `v` toggles viewed, `n` jumps to the next unviewed file, `r` refreshes, `f` opens the file list, `Space s g` searches the repo and `Space s f` jumps to the file filter. Space on its own still scrolls the page, after a short wait for the rest of the sequence.
 - Add to Home Screen support (web app manifest and icons). The manifest request sends cookies, so it also loads behind Coder auth.
 
 ## Development

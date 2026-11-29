@@ -1,5 +1,11 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
-import { closeSheet, fileSection, openApp, openSettings } from './helpers.ts';
+import {
+  closeSheet,
+  expectStickyFilter,
+  fileSection,
+  openApp,
+  openSettings,
+} from './helpers.ts';
 
 test('keeps the sidebar open on wide screens', async ({ page }) => {
   await openApp(page);
@@ -13,6 +19,11 @@ test('keeps the sidebar open on wide screens', async ({ page }) => {
   await expect(
     fileSection(page, 'src/server.ts').locator('.viewed-label'),
   ).toBeVisible();
+});
+
+test('keeps the file filter at the top of the sidebar', async ({ page }) => {
+  await openApp(page);
+  await expectStickyFilter(page);
 });
 
 test('supports keyboard navigation', async ({ page }) => {
@@ -202,5 +213,123 @@ test('drags in the split view', async ({ page }) => {
   await page.mouse.up();
   await expect(page.locator('.composer-label')).toContainText(
     'Comment on lines 12 to 14',
+  );
+});
+
+async function focusPage(page: Page) {
+  await page.locator('.summary-strip').click();
+}
+
+test('finds in the diff with the keyboard', async ({ page }) => {
+  await openApp(page);
+  await page.keyboard.press('ControlOrMeta+f');
+  const input = page.getByRole('searchbox', { name: 'Find in diff' });
+  await expect(input).toBeFocused();
+  await input.fill('retries');
+  const count = page.locator('.find-bar .find-count');
+  await expect(count).toHaveText('1 of 2');
+  await input.press('Enter');
+  await expect(count).toHaveText('2 of 2');
+  await input.press('Shift+Enter');
+  await expect(count).toHaveText('1 of 2');
+  await focusPage(page);
+  await page.keyboard.press('n');
+  await expect(count).toHaveText('2 of 2');
+  await page.keyboard.press('Shift+N');
+  await expect(count).toHaveText('1 of 2');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.find-bar')).toHaveCount(0);
+  await page.keyboard.press('/');
+  await expect(input).toBeFocused();
+  await expect(input).toHaveValue('retries');
+});
+
+test('opens repo search with space s g and the filter with space s f', async ({
+  page,
+}) => {
+  await openApp(page);
+  await focusPage(page);
+  const before = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press(' ');
+  await page.keyboard.press('s');
+  await page.keyboard.press('g');
+  const input = page.getByRole('searchbox', {
+    name: 'Search text in the repo',
+  });
+  await expect(input).toBeFocused();
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  await input.fill('timeout');
+  await expect(page.locator('.result-row')).toHaveCount(3);
+  await expect(page.locator('.preview-title')).toHaveText('src/server.ts:30');
+  await expect(page.locator('.preview .ln-target')).toContainText('timeoutMs');
+  await input.press('ArrowDown');
+  await input.press('Control+n');
+  await expect(page.locator('.preview-title')).toHaveText('src/timers.ts:3');
+  await input.press('Control+p');
+  await expect(page.locator('.preview-title')).toHaveText('src/timers.ts:2');
+  await input.press('Enter');
+  await expect(page.locator('.viewer .ln-target')).toHaveAttribute(
+    'data-line',
+    '2',
+  );
+  await expect(page.locator('.viewer-subtitle')).toContainText(
+    'Changed in this diff',
+  );
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await focusPage(page);
+  await page.keyboard.press(' ');
+  await page.keyboard.press('s');
+  await page.keyboard.press('f');
+  await expect(page.locator('#file-filter')).toBeFocused();
+});
+
+test('scrolls the page when space is pressed on its own', async ({ page }) => {
+  await openApp(page);
+  await focusPage(page);
+  const before = await page.evaluate(() => window.scrollY);
+  await page.keyboard.press(' ');
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(before + 300);
+});
+
+test('shows changes for a viewer file that is in the diff', async ({
+  page,
+}) => {
+  await openApp(page);
+  await focusPage(page);
+  await page.keyboard.press('s');
+  await page.keyboard.press('g');
+  await page
+    .getByRole('searchbox', { name: 'Search text in the repo' })
+    .fill('clearTimeout');
+  await page.locator('.result-row').first().click();
+  await expect(page.locator('.viewer')).toBeVisible();
+  await page.keyboard.press('ControlOrMeta+f');
+  await expect(
+    page.getByRole('searchbox', { name: 'Find in file' }),
+  ).toBeFocused();
+  await expect(page.locator('.find-bar')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Show changes' }).click();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(
+    fileSection(page, 'src/timers.ts').locator('.file-header'),
+  ).toBeInViewport();
+});
+
+test('drags line numbers in the file viewer', async ({ page }) => {
+  await openApp(page);
+  await page.getByLabel('Filter files').fill('format');
+  await page.locator('.other-files .file-row').first().click();
+  const viewer = page.locator('.viewer');
+  await drag(
+    page,
+    viewer.locator('.ln[data-line="1"] .gutter'),
+    viewer.locator('.ln[data-line="3"] .gutter'),
+  );
+  await page.mouse.up();
+  await expect(viewer.locator('.composer-label')).toContainText(
+    'Comment on lines 1 to 3',
   );
 });

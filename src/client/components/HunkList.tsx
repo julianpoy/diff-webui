@@ -14,7 +14,9 @@ import {
   type MouseEvent,
 } from 'react';
 import type { DiffFile, Hunk, LineKind, Segment } from '../../shared/schema.ts';
+import type { Range } from '../../shared/search.ts';
 import { api } from '../api.ts';
+import { lineMarks, useFind } from '../find.ts';
 import { computeGaps, type Gap } from '../gaps.ts';
 import { useDiffActions } from '../diffContext.ts';
 import { lineOf, useLineDrag, type LineSide } from '../lineDrag.ts';
@@ -24,6 +26,7 @@ import {
   type ReviewComment,
   type SnippetLine,
 } from '../state/review.ts';
+import { Code } from './Code.tsx';
 import { CommentThread } from './Comments.tsx';
 import { toast } from './Toasts.tsx';
 
@@ -75,30 +78,14 @@ const marker: Record<LineKind, '+' | '-' | ' '> = {
   ctx: ' ',
 };
 
-const Code = memo(function Code({ segs }: { segs: Segment[] }) {
-  return (
-    <>
-      {segs.map((segment, index) => {
-        const [text, style, mark] = segment;
-        if (style === 0 && mark === 0)
-          return <Fragment key={index}>{text}</Fragment>;
-        const className = `${style ? `t${style}` : ''}${mark ? ' wd' : ''}`;
-        return (
-          <span key={index} className={className}>
-            {text}
-          </span>
-        );
-      })}
-    </>
-  );
-});
-
 interface LineViewProps {
   row: LineRow;
   showBoth: boolean;
   selected: boolean;
   commented: boolean;
   numberSide: 'old' | 'new' | 'auto';
+  marks: Range[] | null;
+  current: number;
 }
 
 const LineView = memo(function LineView({
@@ -107,6 +94,8 @@ const LineView = memo(function LineView({
   selected,
   commented,
   numberSide,
+  marks,
+  current,
 }: LineViewProps) {
   const anchor = rowSide(row);
   const kindClass =
@@ -143,7 +132,7 @@ const LineView = memo(function LineView({
         {marker[row.kind]}
       </span>
       <span className="code">
-        <Code segs={row.segs} />
+        <Code segs={row.segs} marks={marks} current={current} />
         {row.noEol ? (
           <span
             className="no-eol"
@@ -476,9 +465,31 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
   );
 
   const composer =
-    actions.composer?.path === file.path && actions.composer.side !== 'file'
+    actions.composer?.path === file.path &&
+    actions.composer.side !== 'file' &&
+    actions.composer.origin === 'diff'
       ? actions.composer
       : null;
+
+  const find = useFind();
+  const findMatcher = find.matcher;
+  const findChangedOnly = find.changedOnly;
+  const marksByRow = useMemo(() => {
+    const map = new Map<string, Range[]>();
+    if (!findMatcher) return map;
+    for (const row of rows) {
+      if (row.type !== 'line' || row.expanded) continue;
+      const marks = lineMarks(
+        findMatcher,
+        findChangedOnly,
+        row.kind,
+        rowText(row),
+      );
+      if (marks) map.set(row.key, marks);
+    }
+    return map;
+  }, [rows, findMatcher, findChangedOnly]);
+  const currentHit = find.current?.path === file.path ? find.current : null;
 
   const commentsByAnchor = useMemo(() => {
     const map = new Map<string, ReviewComment[]>();
@@ -536,6 +547,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
     const current = actions.composer;
     if (
       current &&
+      current.origin === 'diff' &&
       current.path === file.path &&
       current.side === side &&
       !current.editingId
@@ -555,6 +567,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
       end: line,
       editingId: null,
       initialBody: '',
+      origin: 'diff',
     });
   };
 
@@ -570,6 +583,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
       end,
       editingId: null,
       initialBody: '',
+      origin: 'diff',
     });
   });
 
@@ -656,6 +670,15 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
                 showBoth={showBoth && !split}
                 selected={selected}
                 commented={anchorKey ? commentedLines.has(anchorKey) : false}
+                marks={marksByRow.get(half.key) ?? null}
+                current={
+                  currentHit &&
+                  anchor &&
+                  currentHit.side === anchor.side &&
+                  currentHit.line === anchor.line
+                    ? currentHit.start
+                    : -1
+                }
                 numberSide={
                   position === 'left'
                     ? 'old'
@@ -686,7 +709,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
                 return (
                   <div className="ln-thread" key={anchorKey}>
                     <CommentThread
-                      file={file}
+                      origin="diff"
                       comments={threadComments ?? []}
                       composer={composerHere ? composer : null}
                       snippet={

@@ -5,6 +5,7 @@ import {
   useState,
   type MouseEvent,
   type PointerEvent,
+  type RefObject,
 } from 'react';
 import type { CommentSide } from './state/review.ts';
 
@@ -34,6 +35,19 @@ export function lineOf(element: Element): LinePoint | null {
   return { side, line };
 }
 
+interface Bounds {
+  top: number;
+  bottom: number;
+}
+
+function bounds(root: Element, scroller: HTMLElement | null): Bounds {
+  if (scroller) {
+    const box = scroller.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom };
+  }
+  return { top: stickyBottom(root), bottom: window.innerHeight };
+}
+
 function stickyBottom(root: Element): number {
   const bar = document.querySelector('.topbar')?.getBoundingClientRect();
   const header = root
@@ -43,9 +57,9 @@ function stickyBottom(root: Element): number {
   return Math.max(bar?.bottom ?? 0, header?.bottom ?? 0, 0);
 }
 
-function edgeSpeed(y: number, top: number): number {
+function edgeSpeed(y: number, { top, bottom }: Bounds): number {
   const above = top + edgeZone - y;
-  const below = y - (window.innerHeight - edgeZone);
+  const below = y - (bottom - edgeZone);
   const depth = Math.max(above, below);
   if (depth <= 0) return 0;
   const speed = Math.min(1, depth / edgeZone) * maxSpeed;
@@ -59,6 +73,7 @@ export function useLineDrag(
     end: number,
     dragged: boolean,
   ) => void,
+  scrollerRef?: RefObject<HTMLElement | null>,
 ) {
   const [span, setSpan] = useState<LineSpan | null>(null);
   const done = useRef(onDone);
@@ -81,6 +96,8 @@ export function useLineDrag(
     stop.current?.();
 
     const root = event.currentTarget;
+    const scroller = scrollerRef?.current ?? null;
+    const target: HTMLElement | Window = scroller ?? window;
     const pointerId = event.pointerId;
     const box = gutter.getBoundingClientRect();
     const x = box.left + box.width / 2;
@@ -94,8 +111,8 @@ export function useLineDrag(
     setSpan({ side: origin.side, start: origin.line, end: origin.line });
 
     const update = () => {
-      const top = stickyBottom(root);
-      const y = Math.min(window.innerHeight - 2, Math.max(top + 2, pointerY));
+      const { top, bottom } = bounds(root, scroller);
+      const y = Math.min(bottom - 2, Math.max(top + 2, pointerY));
       const hit = document.elementFromPoint(x, y);
       if (!hit || !root.contains(hit)) return;
       const found = lineOf(hit);
@@ -113,12 +130,12 @@ export function useLineDrag(
     const tick = (now: number) => {
       const elapsed = Math.min(maxStep, Math.max(0, now - last));
       last = now;
-      const speed = edgeSpeed(pointerY, stickyBottom(root));
+      const speed = edgeSpeed(pointerY, bounds(root, scroller));
       carry = speed === 0 ? 0 : carry + (speed * elapsed) / 1000;
       const step = Math.trunc(carry);
       if (step !== 0) {
         carry -= step;
-        window.scrollBy(0, step);
+        target.scrollBy(0, step);
         update();
       }
       frame = requestAnimationFrame(tick);
@@ -163,7 +180,7 @@ export function useLineDrag(
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onKey, true);
-      window.removeEventListener('scroll', update);
+      target.removeEventListener('scroll', update);
       cancelAnimationFrame(frame);
       if (root.hasPointerCapture(pointerId))
         root.releasePointerCapture(pointerId);
@@ -174,7 +191,7 @@ export function useLineDrag(
     window.addEventListener('pointerup', onUp);
     window.addEventListener('pointercancel', onCancel);
     window.addEventListener('keydown', onKey, true);
-    window.addEventListener('scroll', update, { passive: true });
+    target.addEventListener('scroll', update, { passive: true });
     frame = requestAnimationFrame(tick);
     stop.current = cleanup;
   };

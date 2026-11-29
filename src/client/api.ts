@@ -3,12 +3,15 @@ import { serializeLayers } from '../shared/layers.ts';
 import {
   branchesResponseSchema,
   diffResponseSchema,
+  diffSearchResponseSchema,
   errorResponseSchema,
   fileDiffResponseSchema,
   fingerprintResponseSchema,
+  grepResponseSchema,
   linesResponseSchema,
   metaResponseSchema,
   okResponseSchema,
+  pathsResponseSchema,
   type CommitRange,
   type HunkStageRequest,
   type Layer,
@@ -110,11 +113,38 @@ export const api = {
       fileDiffResponseSchema,
       `./api/file?${viewQuery(view, { path, oldPath })}`,
     ),
-  lines: (view: ViewParams, path: string, start: number, end: number) =>
+  lines: (
+    view: ViewParams,
+    path: string,
+    start: number,
+    end: number,
+    signal?: AbortSignal,
+  ) =>
     request(
       linesResponseSchema,
       `./api/lines?${viewQuery(view, { path, start: String(start), end: String(end) })}`,
+      { signal },
     ),
+  paths: (view: ViewParams, signal?: AbortSignal) =>
+    request(pathsResponseSchema, `./api/paths?${viewQuery(view)}`, { signal }),
+  grep: (view: ViewParams, q: string, signal?: AbortSignal) =>
+    request(grepResponseSchema, `./api/grep?${viewQuery(view, { q })}`, {
+      signal,
+    }),
+  diffSearch: (
+    view: ViewParams,
+    q: string,
+    paths: string[],
+    signal?: AbortSignal,
+  ) => {
+    const search = new URLSearchParams(viewQuery(view, { q }));
+    for (const path of paths) search.append('p', path);
+    return request(
+      diffSearchResponseSchema,
+      `./api/diff-search?${search.toString()}`,
+      { signal },
+    );
+  },
   blobUrl: (
     view: ViewParams,
     path: string,

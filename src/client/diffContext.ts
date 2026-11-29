@@ -10,6 +10,7 @@ export interface ComposerState {
   end: number;
   editingId: string | null;
   initialBody: string;
+  origin: 'diff' | 'viewer';
 }
 
 export interface DiffActions {

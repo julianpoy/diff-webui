@@ -121,9 +121,49 @@ export const linesResponseSchema = z.object({
   start: z.number(),
   lines: z.array(z.array(segmentSchema)),
   total: z.number(),
+  lang: z.string().nullable(),
   palette: z.array(paletteEntrySchema),
 });
 export type LinesResponse = z.infer<typeof linesResponseSchema>;
+
+export const pathsResponseSchema = z.object({
+  paths: z.array(z.string()),
+});
+export type PathsResponse = z.infer<typeof pathsResponseSchema>;
+
+export const grepMatchSchema = z.object({
+  path: z.string(),
+  line: z.number(),
+  text: z.string(),
+  clippedStart: z.boolean(),
+  clippedEnd: z.boolean(),
+});
+export type GrepMatch = z.infer<typeof grepMatchSchema>;
+
+export const grepResponseSchema = z.object({
+  matches: z.array(grepMatchSchema),
+  truncated: z.boolean(),
+});
+export type GrepResponse = z.infer<typeof grepResponseSchema>;
+
+export const diffHitSchema = z.object({
+  side: z.enum(['old', 'new']),
+  line: z.number(),
+  kind: lineKindSchema,
+  ranges: z.array(z.tuple([z.number(), z.number()])),
+});
+export type DiffHit = z.infer<typeof diffHitSchema>;
+
+export const diffSearchResponseSchema = z.object({
+  files: z.array(
+    z.object({
+      path: z.string(),
+      hash: z.string(),
+      hits: z.array(diffHitSchema),
+    }),
+  ),
+});
+export type DiffSearchResponse = z.infer<typeof diffSearchResponseSchema>;
 
 export const worktreeSchema = z.object({
   path: z.string(),

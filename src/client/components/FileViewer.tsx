@@ -1,0 +1,762 @@
+import { ArrowLeft, Copy, Menu as MenuIcon, Search } from 'lucide-react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from 'react';
+import { flushSync } from 'react-dom';
+import type { Segment } from '../../shared/schema.ts';
+import { matcher, type Range } from '../../shared/search.ts';
+import { api, ApiError, type ViewParams } from '../api.ts';
+import { copyText } from '../clipboard.ts';
+import { useDiffActions } from '../diffContext.ts';
+import { sameMatch, textMatches, type FindMatch } from '../find.ts';
+import { useLineDrag, type LineSide } from '../lineDrag.ts';
+import {
+  commentAnchor,
+  type ReviewComment,
+  type SnippetLine,
+} from '../state/review.ts';
+import { Code } from './Code.tsx';
+import { CommentThread } from './Comments.tsx';
+import { FindBar } from './FindBar.tsx';
+import { selectedText } from './SelectionBar.tsx';
+import { toast } from './Toasts.tsx';
+
+const chunkSize = 2000;
+const maxLines = 20000;
+const blockSize = 400;
+const imageExtensions = new Set([
+  'png',
+  'jpg',
+  'jpeg',
+  'gif',
+  'webp',
+  'svg',
+  'avif',
+  'ico',
+  'bmp',
+]);
+
+export function isImagePath(path: string): boolean {
+  const dot = path.lastIndexOf('.');
+  return dot !== -1 && imageExtensions.has(path.slice(dot + 1).toLowerCase());
+}
+
+function viewSignature(view: ViewParams): string {
+  return JSON.stringify([
+    view.worktree,
+    view.layers,
+    view.base,
+    view.range,
+    view.ignoreWhitespace,
+  ]);
+}
+
+function errorText(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 404)
+      return 'This file does not exist in the version being compared.';
+    if (error.status === 415) return 'Binary file not shown.';
+    return error.message;
+  }
+  return 'Could not load the file';
+}
+
+function isAbort(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
+interface FileLines {
+  key: string;
+  first: number;
+  lines: Segment[][];
+  total: number;
+  done: boolean;
+  error: string | null;
+}
+
+function emptyLines(key: string): FileLines {
+  return { key, first: 1, lines: [], total: 0, done: false, error: null };
+}
+
+function useWholeFile(
+  view: ViewParams,
+  path: string,
+  onLang: (path: string, lang: string | null) => void,
+): FileLines {
+  const { mergePalette } = useDiffActions();
+  const key = `${viewSignature(view)}|${path}`;
+  const [state, setState] = useState<FileLines>(() => emptyLines(key));
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const langRef = useRef(onLang);
+  langRef.current = onLang;
+
+  useEffect(() => {
+    if (isImagePath(path)) {
+      setState({ ...emptyLines(key), done: true });
+      return;
+    }
+    const controller = new AbortController();
+    setState(emptyLines(key));
+    const run = async () => {
+      let lines: Segment[][] = [];
+      try {
+        for (;;) {
+          const start = lines.length + 1;
+          const response = await api.lines(
+            viewRef.current,
+            path,
+            start,
+            start + chunkSize - 1,
+            controller.signal,
+          );
+          mergePalette(response.palette);
+          langRef.current(path, response.lang);
+          lines = lines.concat(response.lines);
+          const limit = Math.min(response.total, maxLines);
+          const done = lines.length >= limit || response.lines.length === 0;
+          setState({
+            key,
+            first: 1,
+            lines,
+            total: response.total,
+            done,
+            error: null,
+          });
+          if (done) return;
+        }
+      } catch (error) {
+        if (isAbort(error)) return;
+        setState({ ...emptyLines(key), done: true, error: errorText(error) });
+      }
+    };
+    void run();
+    return () => controller.abort();
+  }, [key, path, mergePalette]);
+
+  return state.key === key ? state : emptyLines(key);
+}
+
+interface ViewerLineProps {
+  number: number;
+  segs: Segment[];
+  marks: Range[] | null;
+  current: number;
+  selected: boolean;
+  commented: boolean;
+  target: boolean;
+}
+
+const ViewerLine = memo(function ViewerLine({
+  number,
+  segs,
+  marks,
+  current,
+  selected,
+  commented,
+  target,
+}: ViewerLineProps) {
+  return (
+    <div
+      className={`ln ln-ctx${selected ? ' ln-selected' : ''}${target ? ' ln-target' : ''}`}
+      data-side="new"
+      data-line={number}
+    >
+      <span
+        className={`gutter${commented ? ' has-comment' : ''}`}
+        data-gutter=""
+      >
+        {number}
+      </span>
+      <span className="marker" aria-hidden="true">
+        {' '}
+      </span>
+      <span className="code">
+        <Code segs={segs} marks={marks} current={current} />
+      </span>
+    </div>
+  );
+});
+
+function digitsStyle(last: number): CSSProperties {
+  return { '--gutter-digits': String(String(Math.max(1, last)).length) };
+}
+
+function splitPath(path: string): [string, string] {
+  const slash = path.lastIndexOf('/');
+  return slash === -1
+    ? ['', path]
+    : [path.slice(0, slash + 1), path.slice(slash + 1)];
+}
+
+export interface ViewerFindRequest {
+  query: string;
+  nonce: number;
+}
+
+interface FileViewerProps {
+  path: string;
+  line: number | null;
+  view: ViewParams;
+  inDiff: boolean;
+  isWide: boolean;
+  active: boolean;
+  comments: ReviewComment[];
+  findRequest: ViewerFindRequest | null;
+  onClose: () => void;
+  onShowChanges: () => void;
+  onOpenDrawer: () => void;
+  onLang: (path: string, lang: string | null) => void;
+}
+
+export function FileViewer(props: FileViewerProps) {
+  const { path, view, active, onClose } = props;
+  const actions = useDiffActions();
+  const file = useWholeFile(view, path, props.onLang);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const findInput = useRef<HTMLInputElement>(null);
+  const [findOpen, setFindOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [current, setCurrent] = useState<FindMatch | null>(null);
+  const deferredQuery = useDeferredValue(query);
+  const [target, setTarget] = useState<number | null>(props.line);
+  const scrolledFor = useRef<string | null>(null);
+
+  const texts = useMemo(
+    () => file.lines.map((segs) => segs.map((segment) => segment[0]).join('')),
+    [file.lines],
+  );
+  const matches = useMemo(
+    () => (findOpen ? textMatches(path, texts, file.first, deferredQuery) : []),
+    [findOpen, path, texts, file.first, deferredQuery],
+  );
+  const find = useMemo(
+    () => (findOpen ? matcher(deferredQuery) : null),
+    [findOpen, deferredQuery],
+  );
+  const currentIndex = current
+    ? matches.findIndex((match) => sameMatch(match, current))
+    : -1;
+
+  const scrollToLine = useCallback((number: number, smooth: boolean) => {
+    const body = bodyRef.current;
+    const row = body?.querySelector(`.ln[data-line="${number}"]`);
+    if (!body || !row) return false;
+    const box = row.getBoundingClientRect();
+    const frame = body.getBoundingClientRect();
+    body.scrollTo({
+      top: body.scrollTop + box.top - frame.top - frame.height / 3,
+      behavior: smooth ? 'smooth' : 'auto',
+    });
+    return true;
+  }, []);
+
+  useEffect(() => {
+    setTarget(props.line);
+    scrolledFor.current = null;
+  }, [path, props.line]);
+
+  useLayoutEffect(() => {
+    const key = `${path}:${props.line ?? 0}`;
+    if (scrolledFor.current === key) return;
+    if (props.line === null) {
+      if (file.lines.length > 0) {
+        bodyRef.current?.scrollTo({ top: 0 });
+        scrolledFor.current = key;
+      }
+      return;
+    }
+    if (file.lines.length < props.line && !file.done) return;
+    if (scrollToLine(Math.min(props.line, file.lines.length), false))
+      scrolledFor.current = key;
+  }, [path, props.line, file.lines.length, file.done, scrollToLine]);
+
+  const goTo = useCallback(
+    (match: FindMatch | undefined) => {
+      if (!match) return;
+      setCurrent(match);
+      setTarget(null);
+      requestAnimationFrame(() => scrollToLine(match.line, false));
+    },
+    [scrollToLine],
+  );
+
+  useEffect(() => {
+    if (!findOpen || !deferredQuery) {
+      setCurrent(null);
+      return;
+    }
+    const body = bodyRef.current;
+    const rows = body?.querySelectorAll('.ln[data-line]');
+    let visible = 1;
+    if (body && rows) {
+      const frameTop = body.getBoundingClientRect().top;
+      for (const row of rows) {
+        if (row.getBoundingClientRect().bottom > frameTop) {
+          visible = Number(row.getAttribute('data-line')) || 1;
+          break;
+        }
+      }
+    }
+    goTo(matches.find((match) => match.line >= visible) ?? matches[0]);
+  }, [findOpen, deferredQuery, matches, goTo]);
+
+  const step = useCallback(
+    (direction: 1 | -1) => {
+      if (matches.length === 0) return;
+      const index =
+        currentIndex === -1
+          ? direction === 1
+            ? 0
+            : matches.length - 1
+          : (currentIndex + direction + matches.length) % matches.length;
+      goTo(matches[index]);
+    },
+    [matches, currentIndex, goTo],
+  );
+
+  const openFind = useCallback((text: string | null) => {
+    flushSync(() => {
+      setFindOpen(true);
+      if (text !== null) setQuery(text);
+    });
+    findInput.current?.focus();
+    findInput.current?.select();
+  }, []);
+
+  const closeFind = useCallback(() => {
+    setFindOpen(false);
+    setQuery('');
+  }, []);
+
+  const request = props.findRequest;
+  useEffect(() => {
+    if (request) openFind(request.query);
+  }, [request, openFind]);
+
+  useEffect(() => {
+    if (!active) return;
+    const onKey = (event: KeyboardEvent) => {
+      const typing =
+        event.target instanceof HTMLElement &&
+        (event.target.isContentEditable ||
+          ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName));
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        !event.altKey &&
+        !event.shiftKey &&
+        event.key.toLowerCase() === 'f'
+      ) {
+        event.preventDefault();
+        openFind(selectedText());
+        return;
+      }
+      if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.key === '/') openFind(selectedText());
+      else if (event.key === 'n' && findOpen && query) step(1);
+      else if (event.key === 'N' && findOpen && query) step(-1);
+      else if (event.key === 'Escape') {
+        if (findOpen) closeFind();
+        else onClose();
+      } else return;
+      event.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [active, findOpen, query, step, openFind, closeFind, onClose]);
+
+  const composer =
+    actions.composer?.origin === 'viewer' &&
+    actions.composer.path === path &&
+    actions.composer.side === 'new'
+      ? actions.composer
+      : null;
+  const fileComposer =
+    actions.composer?.origin === 'viewer' &&
+    actions.composer.path === path &&
+    actions.composer.side === 'file'
+      ? actions.composer
+      : null;
+
+  const selectLine = (side: LineSide, line: number) => {
+    if (side !== 'new') return;
+    const currentComposer = composer;
+    if (currentComposer && !currentComposer.editingId) {
+      if (line === currentComposer.start && line === currentComposer.end)
+        return;
+      actions.setComposer({
+        ...currentComposer,
+        start: Math.min(currentComposer.start, line),
+        end: Math.max(currentComposer.end, line),
+      });
+      return;
+    }
+    actions.setComposer({
+      path,
+      side: 'new',
+      start: line,
+      end: line,
+      editingId: null,
+      initialBody: '',
+      origin: 'viewer',
+    });
+  };
+
+  const drag = useLineDrag((side, start, end, dragged) => {
+    if (!dragged) {
+      selectLine(side, start);
+      return;
+    }
+    actions.setComposer({
+      path,
+      side: 'new',
+      start,
+      end,
+      editingId: null,
+      initialBody: '',
+      origin: 'viewer',
+    });
+  }, bodyRef);
+
+  const highlight = drag.span ?? composer;
+  const lineComments = props.comments.filter(
+    (comment) => comment.side === 'new',
+  );
+  const fileComments = props.comments.filter(
+    (comment) => comment.side === 'file',
+  );
+  const byAnchor = new Map<number, ReviewComment[]>();
+  const commented = new Set<number>();
+  for (const comment of lineComments) {
+    const list = byAnchor.get(comment.end) ?? [];
+    list.push(comment);
+    byAnchor.set(comment.end, list);
+    for (let line = comment.start; line <= comment.end; line++)
+      commented.add(line);
+  }
+
+  const snippet = (start: number, end: number): SnippetLine[] =>
+    texts
+      .slice(start - file.first, end - file.first + 1)
+      .map((text) => ({ marker: ' ', text }));
+
+  const [dir, name] = splitPath(path);
+  const last = file.first + file.lines.length - 1;
+  const blocks: number[] = [];
+  for (let index = 0; index < file.lines.length; index += blockSize)
+    blocks.push(index);
+
+  let body: ReactNode;
+  if (isImagePath(path)) {
+    body = (
+      <div className="viewer-image checker">
+        <img src={api.blobUrl(view, path, 'new', 'viewer')} alt={path} />
+      </div>
+    );
+  } else if (file.error) {
+    body = <div className="file-notice viewer-notice">{file.error}</div>;
+  } else if (file.lines.length === 0) {
+    body = (
+      <div className="file-notice viewer-notice">
+        {file.done ? 'Empty file.' : 'Loading…'}
+      </div>
+    );
+  } else {
+    body = (
+      <div
+        className="hunks viewer-lines"
+        style={digitsStyle(last)}
+        onClick={(event) => {
+          if (drag.takeClick()) return;
+          const element = event.target;
+          if (!(element instanceof Element)) return;
+          const gutter = element.closest('[data-gutter]');
+          const row = gutter?.closest('.ln');
+          const number = Number(row?.getAttribute('data-line'));
+          if (gutter && Number.isInteger(number) && number > 0)
+            selectLine('new', number);
+        }}
+        onPointerDown={drag.onPointerDown}
+        onMouseDown={drag.onMouseDown}
+      >
+        <div className="hunks-inner">
+          {blocks.map((offset) => (
+            <div
+              key={offset}
+              className="viewer-block"
+              style={{
+                containIntrinsicSize: `auto calc(${Math.min(blockSize, file.lines.length - offset)} * var(--code-size) * var(--code-line))`,
+              }}
+            >
+              {file.lines
+                .slice(offset, offset + blockSize)
+                .map((segs, index) => {
+                  const number = file.first + offset + index;
+                  const anchorKey = commentAnchor('new', number);
+                  const threads = byAnchor.get(number);
+                  const composerHere = composer?.end === number;
+                  const text = texts[offset + index] ?? '';
+                  const marks = find ? find.ranges(text) : [];
+                  return (
+                    <Fragment key={number}>
+                      <ViewerLine
+                        number={number}
+                        segs={segs}
+                        marks={marks.length ? marks : null}
+                        current={current?.line === number ? current.start : -1}
+                        selected={Boolean(
+                          highlight &&
+                          highlight.side === 'new' &&
+                          number >= highlight.start &&
+                          number <= highlight.end,
+                        )}
+                        commented={commented.has(number)}
+                        target={target === number}
+                      />
+                      {threads || composerHere ? (
+                        <div className="ln-thread" key={anchorKey}>
+                          <CommentThread
+                            origin="viewer"
+                            comments={threads ?? []}
+                            composer={composerHere ? composer : null}
+                            snippet={
+                              composer && composerHere
+                                ? snippet(composer.start, composer.end)
+                                : []
+                            }
+                          />
+                        </div>
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className={`viewer${props.isWide ? ' wide' : ''}`}
+      role="dialog"
+      aria-label={`File ${path}`}
+    >
+      <header className="viewer-header">
+        <div className="viewer-bar">
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Close file"
+            onClick={onClose}
+          >
+            <ArrowLeft size={20} />
+          </button>
+          <div className="viewer-title" title={path}>
+            <span className="viewer-path">
+              {dir ? <span className="path-dir">{dir}</span> : null}
+              <span className="path-name">{name}</span>
+            </span>
+            <span className="viewer-subtitle">
+              {props.inDiff ? 'Changed in this diff' : 'Not in this diff'}
+              {file.total > 0 ? ` · ${file.total.toLocaleString()} lines` : ''}
+            </span>
+          </div>
+          {props.inDiff ? (
+            <button
+              type="button"
+              className="button small"
+              onClick={props.onShowChanges}
+            >
+              Show changes
+            </button>
+          ) : null}
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Find in file"
+            onClick={() => openFind(null)}
+          >
+            <Search size={19} />
+          </button>
+          <button
+            type="button"
+            className="icon-button"
+            aria-label="Copy path"
+            onClick={() =>
+              void copyText(path).then((ok) =>
+                toast(
+                  ok ? 'Path copied' : 'Could not copy',
+                  ok ? 'success' : 'error',
+                ),
+              )
+            }
+          >
+            <Copy size={18} />
+          </button>
+          {!props.isWide ? (
+            <button
+              type="button"
+              className="icon-button"
+              aria-label="Open files and worktrees"
+              onClick={props.onOpenDrawer}
+            >
+              <MenuIcon size={20} />
+            </button>
+          ) : null}
+        </div>
+        {findOpen ? (
+          <FindBar
+            query={query}
+            onQuery={setQuery}
+            index={currentIndex}
+            count={matches.length}
+            searching={!file.done || query !== deferredQuery}
+            changedOnly={null}
+            onChangedOnly={() => {}}
+            onPrev={() => step(-1)}
+            onNext={() => step(1)}
+            onClose={closeFind}
+            inputRef={findInput}
+            label="Find in file"
+          />
+        ) : null}
+      </header>
+      <div className="viewer-body" ref={bodyRef}>
+        {fileComments.length > 0 || fileComposer ? (
+          <div className="file-comments">
+            <CommentThread
+              origin="viewer"
+              comments={fileComments}
+              composer={fileComposer}
+              snippet={[]}
+            />
+          </div>
+        ) : null}
+        {body}
+        {file.done && file.total > file.lines.length && !file.error ? (
+          <div className="file-notice viewer-notice">
+            Showing the first {file.lines.length.toLocaleString()} of{' '}
+            {file.total.toLocaleString()} lines.
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+interface FilePreviewProps {
+  view: ViewParams;
+  path: string;
+  line: number;
+  query: string;
+}
+
+const previewBefore = 60;
+const previewAfter = 90;
+
+export function FilePreview({ view, path, line, query }: FilePreviewProps) {
+  const { mergePalette } = useDiffActions();
+  const [state, setState] = useState<FileLines | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const key = `${viewSignature(view)}|${path}|${line}`;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const start = Math.max(1, line - previewBefore);
+    const timer = window.setTimeout(() => {
+      api
+        .lines(
+          viewRef.current,
+          path,
+          start,
+          line + previewAfter,
+          controller.signal,
+        )
+        .then((response) => {
+          mergePalette(response.palette);
+          setState({
+            key,
+            first: response.start,
+            lines: response.lines,
+            total: response.total,
+            done: true,
+            error: null,
+          });
+        })
+        .catch((error: unknown) => {
+          if (isAbort(error)) return;
+          setState({ ...emptyLines(key), done: true, error: errorText(error) });
+        });
+    }, 40);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [key, path, line, mergePalette]);
+
+  const shown = state && state.key === key ? state : null;
+
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    const row = body?.querySelector(`.ln[data-line="${line}"]`);
+    if (!body || !(row instanceof HTMLElement)) return;
+    body.scrollTop = row.offsetTop - body.clientHeight / 3;
+  }, [shown, line]);
+
+  const find = useMemo(() => matcher(query), [query]);
+
+  if (!shown) {
+    return (
+      <div className="preview" aria-hidden="true">
+        <div className="file-notice viewer-notice">Loading…</div>
+      </div>
+    );
+  }
+  if (shown.error) {
+    return (
+      <div className="preview">
+        <div className="file-notice viewer-notice">{shown.error}</div>
+      </div>
+    );
+  }
+  const last = shown.first + shown.lines.length - 1;
+  return (
+    <div className="preview" ref={bodyRef}>
+      <div className="hunks viewer-lines" style={digitsStyle(last)}>
+        <div className="hunks-inner">
+          {shown.lines.map((segs, index) => {
+            const number = shown.first + index;
+            const text = segs.map((segment) => segment[0]).join('');
+            const marks = find ? find.ranges(text) : [];
+            return (
+              <ViewerLine
+                key={number}
+                number={number}
+                segs={segs}
+                marks={marks.length ? marks : null}
+                current={number === line ? (marks[0]?.[0] ?? -1) : -1}
+                selected={false}
+                commented={false}
+                target={number === line}
+              />
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}

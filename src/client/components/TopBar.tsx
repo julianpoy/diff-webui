@@ -3,8 +3,10 @@ import {
   Menu as MenuIcon,
   MessageSquare,
   RefreshCw,
+  Search,
+  TextSearch,
 } from 'lucide-react';
-import type { Ref } from 'react';
+import type { ReactNode, Ref } from 'react';
 import { Menu, useMenu, type MenuEntry } from './Menu.tsx';
 
 interface TopBarProps {
@@ -18,6 +20,9 @@ interface TopBarProps {
   onOpenReview: () => void;
   menuItems: MenuEntry[];
   progress: number;
+  onFind: () => void;
+  onSearchRepo: () => void;
+  findBar: ReactNode;
   ref?: Ref<HTMLElement>;
 }
 
@@ -41,6 +46,22 @@ export function TopBar(props: TopBarProps) {
         >
           <span className="topbar-branch">{props.title}</span>
           <span className="topbar-subtitle">{props.subtitle}</span>
+        </button>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Find in diff"
+          onClick={props.onFind}
+        >
+          <Search size={20} />
+        </button>
+        <button
+          type="button"
+          className="icon-button wide-only"
+          aria-label="Search repo"
+          onClick={props.onSearchRepo}
+        >
+          <TextSearch size={20} />
         </button>
         <button
           type="button"
@@ -78,6 +99,7 @@ export function TopBar(props: TopBarProps) {
           <Ellipsis size={20} />
         </button>
       </div>
+      {props.findBar}
       <div className="topbar-progress" aria-hidden="true">
         <div
           className="topbar-progress-fill"

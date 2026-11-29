@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import {
+  expectStickyFilter,
   fileSection,
   headerOffset,
   moreMenu,
@@ -207,11 +208,18 @@ test('filters and switches the file list layout', async ({ page }) => {
   await expect(drawer.locator('.folder-row')).toHaveCount(0);
   await expect(drawer.locator('.file-row')).toHaveCount(17);
   await drawer.getByLabel('Filter files').fill('timers');
-  await expect(drawer.locator('.file-row')).toHaveCount(1);
+  await expect(drawer.locator('.file-row:not(.other)')).toHaveCount(1);
+  await expect(drawer.locator('.file-row.other')).toHaveText(['timers.mddocs']);
   await drawer.getByRole('button', { name: 'Clear filter' }).click();
   await expect(drawer.locator('.file-row')).toHaveCount(17);
   await drawer.getByRole('button', { name: 'Tree view' }).click();
   await expect(drawer.locator('.folder-row').first()).toBeVisible();
+});
+
+test('keeps the file filter at the top of the drawer', async ({ page }) => {
+  await openApp(page);
+  await openDrawer(page);
+  await expectStickyFilter(page);
 });
 
 test('closes the drawer with a swipe to the left', async ({

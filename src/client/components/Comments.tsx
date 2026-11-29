@@ -1,6 +1,5 @@
 import { Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import type { DiffFile } from '../../shared/schema.ts';
 import { useDiffActions, type ComposerState } from '../diffContext.ts';
 import {
   deleteComment,
@@ -125,10 +124,10 @@ function useLayoutResize(
 
 export function CommentCard({
   comment,
-  file,
+  origin,
 }: {
   comment: ReviewComment;
-  file: DiffFile;
+  origin: ComposerState['origin'];
 }) {
   const actions = useDiffActions();
   return (
@@ -140,12 +139,13 @@ export function CommentCard({
           className="text-button"
           onClick={() =>
             actions.setComposer({
-              path: file.path,
+              path: comment.path,
               side: comment.side,
               start: comment.start,
               end: comment.end,
               editingId: comment.id,
               initialBody: comment.body,
+              origin,
             })
           }
         >
@@ -164,14 +164,14 @@ export function CommentCard({
 }
 
 interface ThreadProps {
-  file: DiffFile;
+  origin: ComposerState['origin'];
   comments: ReviewComment[];
   composer: ComposerState | null;
   snippet: SnippetLine[];
 }
 
 export function CommentThread({
-  file,
+  origin,
   comments,
   composer,
   snippet,
@@ -186,7 +186,7 @@ export function CommentThread({
             snippet={comment.snippet}
           />
         ) : (
-          <CommentCard key={comment.id} comment={comment} file={file} />
+          <CommentCard key={comment.id} comment={comment} origin={origin} />
         ),
       )}
       {composer && !composer.editingId ? (
