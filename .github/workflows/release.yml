@@ -67,7 +67,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
+      - run: pnpm exec playwright install --with-deps chromium webkit
       - uses: actions/download-artifact@v8
         with:
           name: diff-webui-linux-x64
@@ -76,6 +76,7 @@ jobs:
       - run: pnpm exec playwright test
         env:
           DIFF_WEBUI_BIN: ${{ github.workspace }}/binary/diff-webui
+          E2E_BROWSERS: chromium,webkit
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')

@@ -1,4 +1,4 @@
-import { defineConfig, devices } from '@playwright/test';
+import { defineConfig, devices, type Project } from '@playwright/test';
 
 const server = process.env['DIFF_WEBUI_BIN']
   ? JSON.stringify(process.env['DIFF_WEBUI_BIN'])
@@ -13,6 +13,44 @@ export const urls = {
   persist: `http://127.0.0.1:${persistPort}/`,
 };
 
+const browsers = new Set(
+  (process.env['E2E_BROWSERS'] ?? 'chromium')
+    .split(',')
+    .map((name) => name.trim()),
+);
+
+const chromium: Project[] = [
+  {
+    name: 'phone',
+    use: { ...devices['iPhone 15'], browserName: 'chromium' },
+    testIgnore: /desktop\.spec\.ts/,
+  },
+  {
+    name: 'desktop',
+    use: {
+      ...devices['Desktop Chrome'],
+      viewport: { width: 1440, height: 900 },
+    },
+    testMatch: /desktop\.spec\.ts/,
+  },
+];
+
+const webkit: Project[] = [
+  {
+    name: 'webkit-phone',
+    use: { ...devices['iPhone 15'] },
+    testIgnore: /desktop\.spec\.ts/,
+  },
+  {
+    name: 'webkit-desktop',
+    use: {
+      ...devices['Desktop Safari'],
+      viewport: { width: 1440, height: 900 },
+    },
+    testMatch: /desktop\.spec\.ts/,
+  },
+];
+
 export default defineConfig({
   testDir: 'tests/e2e',
   fullyParallel: false,
@@ -25,19 +63,8 @@ export default defineConfig({
     trace: 'retain-on-failure',
   },
   projects: [
-    {
-      name: 'phone',
-      use: { ...devices['iPhone 15'], browserName: 'chromium' },
-      testIgnore: /desktop\.spec\.ts/,
-    },
-    {
-      name: 'desktop',
-      use: {
-        ...devices['Desktop Chrome'],
-        viewport: { width: 1440, height: 900 },
-      },
-      testMatch: /desktop\.spec\.ts/,
-    },
+    ...(browsers.has('chromium') ? chromium : []),
+    ...(browsers.has('webkit') ? webkit : []),
   ],
   webServer: [
     {

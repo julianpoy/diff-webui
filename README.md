@@ -47,7 +47,7 @@ It uses Node's [single executable applications](https://nodejs.org/api/single-ex
 
 ### Releases
 
-The `Release` workflow checks the code, builds and smoke tests the binary on each platform, and runs the end to end tests against the Linux x64 binary. Pushing a `v*` tag also creates a GitHub release with the binaries and `SHA256SUMS`. Run the workflow by hand from the Actions tab to build without releasing.
+The `Release` workflow checks the code, builds and smoke tests the binary on each platform, and runs the end to end tests against the Linux x64 binary in Chromium and WebKit. Pushing a `v*` tag also creates a GitHub release with the binaries and `SHA256SUMS`. Run the workflow by hand from the Actions tab to build without releasing.
 
 ```sh
 git tag v0.2.0
@@ -115,7 +115,7 @@ This starts the API server with file watching and Vite with hot reload on port 4
 | `pnpm build:sea` | Build the standalone binary in `dist/sea`.                                                          |
 | `pnpm test:sea`  | Smoke test the standalone binary.                                                                   |
 
-The end to end tests need a Playwright browser: `pnpm exec playwright install chromium`. The fixture repos are created in `.tmp/`.
+The end to end tests need a Playwright browser: `pnpm exec playwright install chromium`. They run in Chromium by default. Set `E2E_BROWSERS=chromium,webkit` to also run them in WebKit (Safari), as the release workflow does. The fixture repos are created in `.tmp/`.
 
 ## How it works
 
