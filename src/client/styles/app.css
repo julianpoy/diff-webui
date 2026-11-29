@@ -1874,6 +1874,20 @@ pre {
   font-weight: 400;
 }
 
+.composer-hint.hint-pointer {
+  display: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .composer-hint.hint-touch {
+    display: none;
+  }
+
+  .composer-hint.hint-pointer {
+    display: inline;
+  }
+}
+
 .composer textarea,
 .review-summary textarea {
   width: 100%;

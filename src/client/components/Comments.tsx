@@ -67,9 +67,14 @@ export function Composer({
       <div className="composer-label">
         {rangeLabel(composer.side, composer.start, composer.end)}
         {composer.side !== 'file' && !composer.editingId ? (
-          <span className="composer-hint">
-            Tap another line number to select a range.
-          </span>
+          <>
+            <span className="composer-hint hint-touch">
+              Tap another line number to select a range.
+            </span>
+            <span className="composer-hint hint-pointer">
+              Drag over line numbers or click another one to select a range.
+            </span>
+          </>
         ) : null}
       </div>
       <textarea

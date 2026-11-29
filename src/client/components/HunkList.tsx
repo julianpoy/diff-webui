@@ -17,6 +17,7 @@ import type { DiffFile, Hunk, LineKind, Segment } from '../../shared/schema.ts';
 import { api } from '../api.ts';
 import { computeGaps, type Gap } from '../gaps.ts';
 import { useDiffActions } from '../diffContext.ts';
+import { lineOf, useLineDrag, type LineSide } from '../lineDrag.ts';
 import {
   commentAnchor,
   type CommentSide,
@@ -531,16 +532,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
     return snippet;
   };
 
-  const onBodyClick = (event: MouseEvent<HTMLDivElement>) => {
-    const target = event.target;
-    if (!(target instanceof Element)) return;
-    const gutter = target.closest('[data-gutter]');
-    if (!gutter) return;
-    const lineElement = gutter.closest('.ln');
-    if (!(lineElement instanceof HTMLElement)) return;
-    const side = lineElement.dataset['side'];
-    const line = Number(lineElement.dataset['line']);
-    if ((side !== 'old' && side !== 'new') || !Number.isFinite(line)) return;
+  const selectLine = (side: LineSide, line: number) => {
     const current = actions.composer;
     if (
       current &&
@@ -566,6 +558,32 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
     });
   };
 
+  const drag = useLineDrag((side, start, end, dragged) => {
+    if (!dragged) {
+      selectLine(side, start);
+      return;
+    }
+    actions.setComposer({
+      path: file.path,
+      side,
+      start,
+      end,
+      editingId: null,
+      initialBody: '',
+    });
+  });
+
+  const onBodyClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (drag.takeClick()) return;
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    const gutter = target.closest('[data-gutter]');
+    const point = gutter ? lineOf(gutter) : null;
+    if (point) selectLine(point.side, point.line);
+  };
+
+  const highlight = drag.span ?? composer;
+
   const maxLine = Math.max(
     1,
     total ?? 0,
@@ -589,6 +607,8 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
       className={`hunks${split ? ' split' : showBoth ? ' two-gutters' : ''}`}
       style={{ '--gutter-digits': String(digits) }}
       onClick={onBodyClick}
+      onPointerDown={drag.onPointerDown}
+      onMouseDown={drag.onMouseDown}
     >
       <div className="hunks-inner">
         {(split ? pairRows(rows) : rows.map(single)).map((item) => {
@@ -623,11 +643,11 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
               ? commentAnchor(anchor.side, anchor.line)
               : null;
             const selected = Boolean(
-              composer &&
+              highlight &&
               anchor &&
-              anchor.side === composer.side &&
-              anchor.line >= composer.start &&
-              anchor.line <= composer.end,
+              anchor.side === highlight.side &&
+              anchor.line >= highlight.start &&
+              anchor.line <= highlight.end,
             );
             return (
               <LineView
