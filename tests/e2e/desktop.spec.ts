@@ -52,7 +52,15 @@ test('shows a split view side by side', async ({ page }) => {
   await expect(changed.locator('.ln-del')).toContainText('retries: 3');
   await expect(changed.locator('.ln-add')).toContainText('retries: 5');
   await expect(server.locator('.split-row .ln-empty').first()).toBeVisible();
-  await changed.locator('.ln-del .gutter').click();
+  const gutter = changed.locator('.ln-del .gutter');
+  await gutter.click();
+  const add = page.getByRole('button', { name: 'Comment on selected lines' });
+  const gutterBox = await gutter.boundingBox();
+  const addBox = await add.boundingBox();
+  if (!gutterBox || !addBox) throw new Error('Missing box');
+  expect(Math.abs(addBox.y - gutterBox.y)).toBeLessThan(2);
+  expect(addBox.x).toBeGreaterThan(gutterBox.x);
+  expect(addBox.x).toBeLessThan(gutterBox.x + gutterBox.width + 4);
   await commentOnSelection(page);
   await expect(page.locator('.composer-label')).toContainText(
     'Comment on removed line 28',

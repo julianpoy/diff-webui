@@ -1794,7 +1794,7 @@ pre {
 }
 
 .hunks.split .gutter {
-  position: static;
+  position: relative;
 }
 
 .hunks.split .hunks-inner {
