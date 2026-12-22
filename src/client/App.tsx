@@ -139,7 +139,19 @@ function initialView(): ViewParams {
 
 interface SinceView {
   forHash: string;
-  file: DiffFile;
+  blob: string;
+  file: DiffFile | null;
+}
+
+interface SinceChoice {
+  forHash: string;
+  show: boolean;
+}
+
+interface SinceTarget {
+  path: string;
+  hash: string;
+  blob: string;
 }
 
 interface ViewerState {
@@ -284,6 +296,10 @@ function extendRenderCount(
   return index;
 }
 
+function hasTextDiff(file: DiffFile): boolean {
+  return !file.binary && !file.image && !file.submodule;
+}
+
 function absoluteTop(element: Element): number {
   return element.getBoundingClientRect().top + window.scrollY;
 }
@@ -304,6 +320,9 @@ export function App() {
   const [stale, setStale] = useState(false);
   const [palette, setPalette] = useState<PaletteEntry[]>([]);
   const [sinceViews, setSinceViews] = useState<Map<string, SinceView>>(
+    () => new Map(),
+  );
+  const [sinceChoices, setSinceChoices] = useState<Map<string, SinceChoice>>(
     () => new Map(),
   );
   const [overrides, setOverrides] = useState<Map<string, DiffFile>>(
@@ -587,7 +606,13 @@ export function App() {
     );
     document.documentElement.classList.toggle('wrap-lines', settings.wrap);
     restoreAnchor(scrollAnchor.current);
-  }, [settings.fontSize, settings.wrap, settings.lineNumbers, settings.layout]);
+  }, [
+    settings.fontSize,
+    settings.wrap,
+    settings.lineNumbers,
+    settings.layout,
+    settings.showOnlyNew,
+  ]);
 
   const worktree =
     meta?.worktrees.find((entry) => entry.path === view.worktree) ?? null;
@@ -600,30 +625,92 @@ export function App() {
   const viewedHashes = useViewed(viewedScope);
   const review = useReview(reviewScope);
 
+  const sinceTargets = useMemo(() => {
+    const map = new Map<string, SinceTarget>();
+    for (const file of diff?.files ?? []) {
+      const { path, hash } = file;
+      const mark = viewedHashes[path];
+      if (!mark?.blob || mark.hash === hash || !hasTextDiff(file)) continue;
+      const choice = sinceChoices.get(path);
+      const hidden =
+        file.deferred === 'generated' && overrides.get(path)?.hash !== hash;
+      const show =
+        choice?.forHash === hash
+          ? choice.show
+          : settings.showOnlyNew && !hidden;
+      if (show) map.set(path, { path, hash, blob: mark.blob });
+    }
+    return map;
+  }, [diff, overrides, sinceChoices, viewedHashes, settings.showOnlyNew]);
+
+  const sincePending = useMemo(() => {
+    const map = new Map<string, SinceTarget>();
+    for (const target of sinceTargets.values()) {
+      const since = sinceViews.get(target.path);
+      if (since?.blob !== target.blob || since.forHash !== target.hash)
+        map.set(target.path, target);
+    }
+    return map;
+  }, [sinceTargets, sinceViews]);
+
   const files = useMemo(() => {
     if (!diff) return [];
     return diff.files.map((file) => {
-      const mark = viewedHashes[file.path];
-      const since = sinceViews.get(file.path);
-      if (
-        since &&
-        since.forHash === file.hash &&
-        mark &&
-        mark.hash !== file.hash &&
-        mark.blob === since.file.viewedBlob
-      )
+      const target = sinceTargets.get(file.path);
+      const saved = sinceViews.get(file.path);
+      const since = target && saved?.blob === target.blob ? saved.file : null;
+      if (target && (since || sincePending.has(file.path)))
         return {
           ...file,
-          hunks: since.file.hunks,
-          tooLarge: since.file.tooLarge,
+          hunks: since?.hunks ?? [],
+          tooLarge: since?.tooLarge ?? false,
           deferred: null,
-          newTotalLines: since.file.newTotalLines,
-          viewedBlob: since.file.viewedBlob,
+          newTotalLines: since?.newTotalLines ?? null,
+          viewedBlob: target.blob,
         };
       const override = overrides.get(file.path);
       return override && override.hash === file.hash ? override : file;
     });
-  }, [diff, overrides, sinceViews, viewedHashes]);
+  }, [diff, overrides, sinceViews, sinceTargets, sincePending]);
+
+  const sinceBatch = [...sincePending.values()].slice(0, maxSinceLoads);
+  const sinceBatchRef = useRef(sinceBatch);
+  sinceBatchRef.current = sinceBatch;
+  const sinceBatchKey = sinceBatch
+    .map(({ path, hash, blob }) => `${path}|${hash}|${blob}`)
+    .join('\n');
+
+  useEffect(() => {
+    if (!sinceBatchKey) return;
+    const controller = new AbortController();
+    const load = async ({
+      path,
+      hash,
+      blob,
+    }: SinceTarget): Promise<[string, SinceView]> => {
+      try {
+        const response = await api.sinceViewed(
+          shownView,
+          path,
+          blob,
+          controller.signal,
+        );
+        mergePalette(response.palette);
+        return [path, { forHash: hash, blob, file: response.file }];
+      } catch {
+        return [path, { forHash: hash, blob, file: null }];
+      }
+    };
+    void Promise.all(sinceBatchRef.current.map(load)).then((loaded) => {
+      if (controller.signal.aborted) return;
+      const anchor = captureAnchor();
+      flushSync(() =>
+        setSinceViews((current) => new Map([...current, ...loaded])),
+      );
+      restoreAnchor(anchor);
+    });
+    return () => controller.abort();
+  }, [sinceBatchKey, shownView, mergePalette]);
 
   const viewedStates = useMemo(() => {
     const map = new Map<string, ViewedState>();
@@ -925,17 +1012,18 @@ export function App() {
   const viewedRef = useRef(viewedHashes);
   viewedRef.current = viewedHashes;
 
+  const chooseSince = useCallback(
+    (file: DiffFile, show: boolean) =>
+      setSinceChoices((current) =>
+        new Map(current).set(file.path, { forHash: file.hash, show }),
+      ),
+    [],
+  );
+
   const showSinceViewed = useCallback(
     async (file: DiffFile, show: boolean) => {
       if (!show) {
-        keepHeaderInPlace(file.path, () =>
-          setSinceViews((current) => {
-            if (!current.has(file.path)) return current;
-            const next = new Map(current);
-            next.delete(file.path);
-            return next;
-          }),
-        );
+        keepHeaderInPlace(file.path, () => chooseSince(file, false));
         return;
       }
       const blob = viewedRef.current[file.path]?.blob;
@@ -945,19 +1033,21 @@ export function App() {
         mergePalette(response.palette);
         const loaded = response.file;
         if (!loaded) return;
-        keepHeaderInPlace(file.path, () =>
+        keepHeaderInPlace(file.path, () => {
           setSinceViews((current) =>
             new Map(current).set(file.path, {
               forHash: file.hash,
+              blob,
               file: loaded,
             }),
-          ),
-        );
+          );
+          chooseSince(file, true);
+        });
       } catch (error) {
         toast(errorMessage(error), 'error');
       }
     },
-    [shownView, mergePalette, keepHeaderInPlace],
+    [shownView, mergePalette, keepHeaderInPlace, chooseSince],
   );
 
   const toggleCollapsed = useCallback(
@@ -2061,11 +2151,20 @@ export function App() {
       );
       return;
     }
-    flushSync(() =>
+    const hidden =
+      file.viewedBlob !== null &&
+      comment.side !== 'file' &&
+      !outdated.has(comment.id) &&
+      (comment.side === 'old' ||
+        !file.hunks.some((hunk) =>
+          hunk.lines.some((line) => line.newNo === comment.end),
+        ));
+    flushSync(() => {
+      if (hidden) chooseSince(file, false);
       setCollapsedOverrides((current) =>
         new Map(current).set(file.path, false),
-      ),
-    );
+      );
+    });
     window.requestAnimationFrame(() =>
       scrollToPath(
         file.path,
@@ -2224,12 +2323,10 @@ export function App() {
               file={file}
               deferBody={index >= renderCount}
               viewedState={viewedStates.get(file.path) ?? 'none'}
-              canShowNew={Boolean(
-                viewedHashes[file.path]?.blob &&
-                !file.binary &&
-                !file.image &&
-                !file.submodule,
-              )}
+              canShowNew={
+                Boolean(viewedHashes[file.path]?.blob) && hasTextDiff(file)
+              }
+              loadingNew={sincePending.has(file.path)}
               collapsed={isCollapsed(file)}
               comments={commentsByPath.get(file.path) ?? emptyComments}
             />
@@ -2492,6 +2589,7 @@ export function App() {
   );
 }
 
+const maxSinceLoads = 4;
 const emptyComments: ReviewComment[] = [];
 const emptyAnchors: Anchors = {};
 const emptyRemote = new Map<string, RemoteHits>();

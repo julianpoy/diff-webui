@@ -36,6 +36,7 @@ interface FileDiffProps {
   file: DiffFile;
   viewedState: ViewedState;
   canShowNew: boolean;
+  loadingNew: boolean;
   collapsed: boolean;
   comments: ReviewComment[];
   deferBody: boolean;
@@ -267,6 +268,7 @@ function FileBody({
   file,
   viewedState,
   canShowNew,
+  loadingNew,
   comments,
 }: Omit<FileDiffProps, 'collapsed' | 'deferBody'>) {
   const actions = useDiffActions();
@@ -329,15 +331,17 @@ function FileBody({
   } else if (file.hunks.length === 0) {
     content = (
       <Notice>
-        {file.viewedBlob
-          ? 'No content changes since you marked it as viewed.'
-          : emptyMessage(file)}
+        {loadingNew
+          ? 'Loading new changes…'
+          : file.viewedBlob
+            ? 'No content changes since you marked it as viewed.'
+            : emptyMessage(file)}
       </Notice>
     );
   } else {
     content = (
       <HunkList
-        key={`${file.hash}:${file.viewedBlob ?? ''}`}
+        key={`${file.hash}:${file.viewedBlob ?? ''}:${loadingNew}`}
         file={file}
         comments={comments}
         showBoth={showBoth}
@@ -386,6 +390,7 @@ export const FileDiff = memo(function FileDiff({
   file,
   viewedState,
   canShowNew,
+  loadingNew,
   collapsed,
   comments,
   deferBody,
@@ -533,6 +538,7 @@ export const FileDiff = memo(function FileDiff({
           file={file}
           viewedState={viewedState}
           canShowNew={canShowNew}
+          loadingNew={loadingNew}
           comments={comments}
         />
       )}
