@@ -1,5 +1,6 @@
 export interface ScrollAnchor {
   selector: string;
+  file: string;
   top: number;
 }
 
@@ -39,16 +40,29 @@ export function captureAnchor(): ScrollAnchor | null {
   if (row && side && line && section.contains(row)) {
     return {
       selector: `${fileSelector} .ln[data-side="${CSS.escape(side)}"][data-line="${CSS.escape(line)}"]`,
+      file: fileSelector,
       top: row.getBoundingClientRect().top,
     };
   }
-  return { selector: fileSelector, top: section.getBoundingClientRect().top };
+  return {
+    selector: fileSelector,
+    file: fileSelector,
+    top: section.getBoundingClientRect().top,
+  };
 }
 
 export function restoreAnchor(anchor: ScrollAnchor | null) {
   if (!anchor) return;
   const element = document.querySelector(anchor.selector);
-  if (!element) return;
+  if (!element) {
+    const section = document.querySelector(anchor.file);
+    const above = section
+      ? topOffset() - section.getBoundingClientRect().top
+      : 0;
+    if (above > 0)
+      window.scrollTo({ top: window.scrollY - above, behavior: 'auto' });
+    return;
+  }
   const delta = element.getBoundingClientRect().top - anchor.top;
   if (Math.abs(delta) >= 1)
     window.scrollTo({ top: window.scrollY + delta, behavior: 'auto' });

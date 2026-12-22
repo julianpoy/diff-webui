@@ -150,10 +150,16 @@ export const api = {
       body: JSON.stringify({ comments }),
       signal,
     }),
-  sinceViewed: (view: ViewParams, path: string, blob: string) =>
+  sinceViewed: (
+    view: ViewParams,
+    path: string,
+    blob: string,
+    signal?: AbortSignal,
+  ) =>
     request(
       fileDiffResponseSchema,
       `./api/since-viewed?${viewQuery(view, { path, blob })}`,
+      { signal },
     ),
   snapshot: (view: ViewParams, files: SnapshotRequest['files']) =>
     request(snapshotResponseSchema, `./api/snapshot?${viewQuery(view)}`, {

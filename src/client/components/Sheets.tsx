@@ -207,6 +207,23 @@ export function SettingsSheet({
             }
           />
         </label>
+        <label className="setting switch-row">
+          <span className="setting-label">
+            Show only new changes
+            <span className="setting-hint">
+              When a viewed file changes, show only the changes since you viewed
+              it. Each file can still show all of its changes.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            className="switch"
+            checked={settings.showOnlyNew}
+            onChange={(event) =>
+              updateSettings({ showOnlyNew: event.target.checked })
+            }
+          />
+        </label>
         <InstructionsSetting />
         <div className="setting shortcuts">
           <span className="setting-label">

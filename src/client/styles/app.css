@@ -2347,7 +2347,9 @@ pre {
   z-index: 90;
   min-width: 220px;
   max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 16px);
   padding: 4px;
+  overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--bg-overlay);

@@ -11,6 +11,7 @@ const settingsSchema = z.object({
   fileList: z.enum(['tree', 'flat']).catch('tree'),
   layout: z.enum(['unified', 'split']).catch('unified'),
   clearAfterCopy: z.boolean().catch(false),
+  showOnlyNew: z.boolean().catch(false),
 });
 
 export type Settings = z.infer<typeof settingsSchema>;

@@ -25,9 +25,58 @@ test('marks every file as viewed and back from the menu', async ({ page }) => {
   await expect(page.locator('.end-note')).toHaveText('All files viewed.');
   await moreMenu(page, 'Next unviewed file');
   await expect(page.locator('.toast')).toContainText('Every file is marked');
-  await moreMenu(page, 'Mark all as not viewed');
+  await moreMenu(page, 'Mark all as unviewed');
   await expect(page.locator('.topbar-viewed')).toHaveText('0 / 17 viewed');
   await expect(page.locator('.file.collapsed')).toHaveCount(0);
+});
+
+test('collapses only the viewed files from the menu', async ({ page }) => {
+  await openApp(page);
+  const viewed = fileSection(page, 'app/models.py');
+  const unviewed = fileSection(page, 'src/server.ts');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Collapse all except unviewed' }),
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
+  await viewed.locator('.viewed-toggle').click();
+  await unviewed
+    .getByRole('button', { name: 'Collapse src/server.ts' })
+    .click();
+  await viewed.getByRole('button', { name: 'Expand app/models.py' }).click();
+  await expect(page.locator('.file.collapsed')).toHaveCount(1);
+  await moreMenu(page, 'Collapse all except unviewed');
+  await expect(viewed).toHaveClass(/collapsed/);
+  await expect(unviewed).toHaveClass(/collapsed/);
+  await expect(page.locator('.file.collapsed')).toHaveCount(2);
+});
+
+test('expands only the unviewed files from the menu', async ({ page }) => {
+  await openApp(page);
+  const viewed = fileSection(page, 'app/models.py');
+  await viewed.locator('.viewed-toggle').click();
+  await moreMenu(page, 'Collapse all files');
+  await expect(page.locator('.file.collapsed')).toHaveCount(17);
+  await moreMenu(page, 'Expand all unviewed');
+  await expect(page.locator('.file.collapsed')).toHaveCount(1);
+  await expect(viewed).toHaveClass(/collapsed/);
+  await moreMenu(page, 'Mark all as viewed');
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Expand all unviewed' }),
+  ).toBeDisabled();
+});
+
+test('reaches every menu item on a short screen', async ({ page }) => {
+  await page.setViewportSize({ width: 740, height: 320 });
+  await openApp(page);
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  const box = await page.getByRole('menu').boundingBox();
+  if (!box) throw new Error('The menu has no box');
+  expect(box.y).toBeGreaterThanOrEqual(0);
+  expect(box.y + box.height).toBeLessThanOrEqual(320);
+  await page.getByRole('menuitem', { name: 'Settings' }).click();
+  await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
 });
 
 test('jumps to the next file that is not viewed', async ({ page }) => {
