@@ -7,6 +7,8 @@ import {
   CircleAlert,
   Eye,
   EyeOff,
+  ListChevronsDownUp,
+  ListChevronsUpDown,
   Minus,
   Plus,
   RefreshCw,
@@ -1929,7 +1931,33 @@ export function App() {
       disabled: files.length === 0,
       onSelect: () => {
         setComposer(null);
+        setFindOpened(null);
         setCollapsedOverrides(new Map(files.map((file) => [file.path, true])));
+      },
+    },
+    {
+      key: 'collapse-viewed',
+      label: 'Collapse all except unviewed',
+      icon: <ListChevronsDownUp size={16} />,
+      disabled: viewedCount === 0,
+      onSelect: () => {
+        setComposer((current) =>
+          current?.origin === 'diff' &&
+          viewedStates.get(current.path) === 'viewed'
+            ? null
+            : current,
+        );
+        setFindOpened((current) =>
+          current && viewedStates.get(current) === 'viewed' ? null : current,
+        );
+        setCollapsedOverrides(
+          (current) =>
+            new Map(
+              [...current].filter(
+                ([path]) => viewedStates.get(path) !== 'viewed',
+              ),
+            ),
+        );
       },
     },
     {
@@ -1939,6 +1967,21 @@ export function App() {
       disabled: files.length === 0,
       onSelect: () =>
         setCollapsedOverrides(new Map(files.map((file) => [file.path, false]))),
+    },
+    {
+      key: 'expand-unviewed',
+      label: 'Expand all unviewed',
+      icon: <ListChevronsUpDown size={16} />,
+      disabled: viewedCount === files.length,
+      onSelect: () =>
+        setCollapsedOverrides(
+          (current) =>
+            new Map(
+              [...current].filter(
+                ([path]) => viewedStates.get(path) === 'viewed',
+              ),
+            ),
+        ),
     },
     {
       key: 'mark-all',
@@ -1955,12 +1998,13 @@ export function App() {
         );
         saveViewedVersions(unviewed);
         setComposer(null);
+        setFindOpened(null);
         setCollapsedOverrides(new Map());
       },
     },
     {
       key: 'unmark-all',
-      label: 'Mark all as not viewed',
+      label: 'Mark all as unviewed',
       icon: <EyeOff size={16} />,
       disabled: viewedCount === 0,
       onSelect: () => {

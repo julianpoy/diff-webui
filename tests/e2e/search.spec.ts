@@ -125,6 +125,20 @@ test('collapses a file opened by find once you scroll away', async ({
   await expect(server).toHaveClass(/collapsed/);
 });
 
+test('collapses a file opened by find from the menu', async ({ page }) => {
+  await openApp(page);
+  const server = fileSection(page, 'src/server.ts');
+  await server.locator('.viewed-toggle').click();
+  for (const item of ['Collapse all files', 'Collapse all except unviewed']) {
+    await openFind(page, 'retries');
+    await expect(server).not.toHaveClass(/collapsed/);
+    await page.getByRole('button', { name: 'Close find' }).click();
+    await expect(server).not.toHaveClass(/collapsed/);
+    await moreMenu(page, item);
+    await expect(server).toHaveClass(/collapsed/);
+  }
+});
+
 test('searches large and generated files that are not loaded', async ({
   page,
 }) => {
