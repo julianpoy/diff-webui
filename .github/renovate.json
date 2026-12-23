@@ -1,6 +1,10 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", ":semanticCommitTypeAll(chore)"],
+  "extends": [
+    "config:recommended",
+    "group:allNonMajor",
+    ":semanticCommitTypeAll(fix)"
+  ],
   "minimumReleaseAge": "2 days",
   "minimumReleaseAgePackageManagerSync": true,
   "toolSettings": {
@@ -11,9 +15,6 @@
   "lockFileMaintenance": {
     "enabled": true
   },
-  "vulnerabilityAlerts": {
-    "semanticCommitType": "fix"
-  },
   "packageRules": [
     {
       "matchManagers": ["npm"],
@@ -22,7 +23,8 @@
     },
     {
       "groupName": "vite",
-      "matchPackageNames": ["vite", "@vitejs/*", "vitest", "rolldown"]
+      "matchPackageNames": ["vite", "@vitejs/*", "vitest", "rolldown"],
+      "matchUpdateTypes": ["major"]
     }
   ]
 }
