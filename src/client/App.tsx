@@ -888,8 +888,10 @@ export function App() {
     (path: string, line?: { side: string; line: number }) => {
       ensureRendered(path);
       const job = ++scrollJob.current;
+      let landed: number | null = null;
       const go = (attempt: number) => {
         if (job !== scrollJob.current) return;
+        if (landed !== null && Math.abs(window.scrollY - landed) > 1) return;
         const section = sections.current.get(path);
         if (!section) return;
         const offset = topOffset();
@@ -901,6 +903,7 @@ export function App() {
           if (row) target = absoluteTop(row) - offset - 96;
         }
         window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
+        landed = window.scrollY;
         if (attempt < 3) window.setTimeout(() => go(attempt + 1), 80);
       };
       go(0);
