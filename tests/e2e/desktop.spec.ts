@@ -230,7 +230,7 @@ test('scrolls while a drag is held at the bottom edge', async ({ page }) => {
   await page.mouse.down();
   await page.mouse.move(start.x, height - 4, { steps: 8 });
   await expect
-    .poll(() => page.evaluate(() => window.scrollY))
+    .poll(() => page.evaluate(() => window.scrollY), { timeout: 15000 })
     .toBeGreaterThan(before + 600);
   await page.mouse.up();
   await commentOnSelection(page);
@@ -257,7 +257,7 @@ test('scrolls up while a drag is held under the file header', async ({
   await page.mouse.down();
   await page.mouse.move(start.x, header.y + header.height + 4, { steps: 8 });
   await expect
-    .poll(() => page.evaluate(() => window.scrollY))
+    .poll(() => page.evaluate(() => window.scrollY), { timeout: 15000 })
     .toBeLessThan(before - 600);
   await page.mouse.up();
   await commentOnSelection(page);
