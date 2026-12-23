@@ -356,6 +356,30 @@ test('shows the changes of a viewed file from the viewer', async ({ page }) => {
   await expect(server).toHaveClass(/collapsed/);
 });
 
+test('stays where you scroll to right after showing changes', async ({
+  page,
+}) => {
+  await openApp(page);
+  await openSearchResult(page, 'retries: 5');
+  const jumpedTo = page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        window.addEventListener(
+          'scroll',
+          () => {
+            resolve(window.scrollY);
+            window.scrollTo({ top: 0 });
+          },
+          { once: true },
+        );
+      }),
+  );
+  await page.getByRole('button', { name: 'Show changes' }).click();
+  expect(await jumpedTo).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 test('loads a large file to show its changes from the viewer', async ({
   page,
 }) => {
