@@ -22,7 +22,7 @@
     "@hono/node-server": "^2.1.13",
     "diff": "^9.0.0",
     "hono": "^4.13.27",
-    "shiki": "^4.7.0",
+    "shiki": "^4.8.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -31,7 +31,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "lucide-react": "^1.94.0",
+    "lucide-react": "^1.95.0",
     "prettier": "^3.10.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
