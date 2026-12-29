@@ -253,6 +253,44 @@ test('shows expanded lines on the side of the arrow that was used', async ({
   await expect(rowBefore(separator)).toHaveAttribute('data-line', '69');
 });
 
+test('hides the separator once every line between two changes is shown', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  const separator = section.locator('.hunk-row', { hasText: 'function_54' });
+  const up = separator.getByRole('button', {
+    name: 'Show more lines above this change',
+  });
+  for (const first of ['203', '183', '163', '143', '123', '103', '83', '63']) {
+    await up.click();
+    await expect(rowAfter(separator)).toHaveAttribute('data-line', first);
+  }
+  await separator.getByRole('button', { name: 'Show 13 hidden lines' }).click();
+  await expect(separator).toHaveCount(0);
+  await expect(section.locator('.ln-expanded')).toHaveCount(173);
+});
+
+test('says so when hidden lines are no longer in the file', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  const separator = section.locator('.hunk-row', { hasText: 'function_54' });
+  const path = `${fixture}/app/models.py`;
+  const original = readFileSync(path, 'utf8');
+  try {
+    writeFileSync(path, 'def helper(value):\n');
+    await separator
+      .getByRole('button', { name: 'Show more lines above this change' })
+      .click();
+    await expect(page.locator('.toast')).toContainText('Refresh to show');
+    await expect(section.locator('.ln-expanded')).toHaveCount(0);
+  } finally {
+    writeFileSync(path, original);
+  }
+});
+
 test('loads large and generated files on demand', async ({ page }) => {
   await openApp(page);
   const big = fileSection(page, 'data/big.txt');

@@ -398,7 +398,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
       const showHeader =
         remaining === null ||
         remaining > 0 ||
-        size === 0 ||
+        (size === 0 && gapIndex === 0) ||
         stageLabel !== null;
       const pushBottom = () => {
         if (gap.end !== null)
@@ -464,6 +464,13 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
         const response = await api.lines(actions.view, file.path, from, to);
         actions.mergePalette(response.palette);
         const count = response.lines.length;
+        if (gap.end !== null && count < to - from + 1) {
+          toast(
+            'This file changed since the diff was loaded. Refresh to show more lines.',
+            'error',
+          );
+          return;
+        }
         setRevealed((previous) => {
           const next = new Map(previous);
           response.lines.forEach((segs, index) =>
