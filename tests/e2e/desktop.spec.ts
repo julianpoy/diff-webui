@@ -648,3 +648,68 @@ test('marks a file as viewed from the file viewer', async ({ page }) => {
   await expect(viewer).toBeVisible();
   await expect(viewer.locator('.viewed-toggle')).toHaveCount(0);
 });
+
+test('shows added and removed lines in the file viewer', async ({ page }) => {
+  await openApp(page);
+  await searchAndOpen(page, 'retries: 5');
+  const viewer = page.locator('.viewer');
+  await expect(viewer.locator('.viewer-subtitle')).toContainText(
+    'Changed in this diff',
+  );
+  await expect(viewer.getByRole('img', { name: 'Modified' })).toBeVisible();
+  const line = viewer.locator('.ln[data-line="29"]');
+  await expect(line).toHaveClass(/ln-add/);
+  const removed = line.locator('xpath=preceding-sibling::*[1]');
+  await expect(removed).toHaveClass(/ln-del/);
+  await expect(removed).toContainText('retries: 3');
+  await expect(removed.locator('.gutter')).toHaveText('28');
+  await expect(viewer.locator('.ln-del')).toHaveCount(2);
+
+  const toggle = viewer.getByRole('button', { name: 'Highlight changes' });
+  await toggle.click();
+  await expect(viewer.locator('.ln-add, .ln-del')).toHaveCount(0);
+  await expect(page).toHaveURL(/plain=1/);
+  await toggle.click();
+  await expect(line).toHaveClass(/ln-add/);
+  await page.getByRole('button', { name: 'Close file' }).click();
+
+  await page
+    .getByRole('button', { name: 'More actions for src/new-feature.ts' })
+    .click();
+  await page.getByRole('menuitem', { name: 'View file' }).click();
+  await expect(viewer.locator('.viewer-subtitle')).toContainText(
+    'New in this diff',
+  );
+  await expect(viewer.locator('.ln-add')).toHaveCount(0);
+  await toggle.click();
+  await expect(viewer.locator('.ln-add')).toHaveCount(8);
+});
+
+test('keeps the same line on screen when changes are hidden in a file', async ({
+  page,
+}) => {
+  await openApp(page);
+  await searchAndOpen(page, 'function_70');
+  const target = page.locator('.viewer .ln-target');
+  await expect(target).toBeInViewport();
+  await expect(page.locator('.viewer .ln-del')).toHaveCount(2);
+  const top = await lineTop(page, '.viewer .ln-target');
+  await page.getByRole('button', { name: 'Highlight changes' }).click();
+  await expect(page.locator('.viewer .ln-del')).toHaveCount(0);
+  const after = await lineTop(page, '.viewer .ln-target');
+  expect(Math.abs(after - top)).toBeLessThanOrEqual(1);
+});
+
+test('shows changed lines of a file whose diff is not loaded', async ({
+  page,
+}) => {
+  await openApp(page);
+  await searchAndOpen(page, 'pkg-100@');
+  const target = page.locator('.viewer .ln-target');
+  await expect(target).toContainText('pkg-100@');
+  await expect(target).toHaveClass(/ln-add/);
+  await expect(target).toBeInViewport();
+  await expect(fileSection(page, 'pnpm-lock.yaml')).toContainText(
+    'Generated file',
+  );
+});

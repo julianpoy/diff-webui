@@ -167,6 +167,7 @@ interface ViewerState {
   path: string;
   line: number | null;
   rev: ViewerRev | null;
+  plain: boolean;
 }
 
 function viewerFromUrl(): ViewerState | null {
@@ -179,6 +180,7 @@ function viewerFromUrl(): ViewerState | null {
     path,
     line: Number.isInteger(line) && line > 0 ? line : null,
     rev: sha ? { sha, from: params.get('revfrom') ?? path } : null,
+    plain: params.get('plain') === '1',
   };
 }
 
@@ -195,6 +197,7 @@ function buildUrl(view: ViewParams, viewer: ViewerState | null): string {
   if (viewer) {
     params.set('file', viewer.path);
     if (viewer.line) params.set('line', String(viewer.line));
+    if (viewer.plain) params.set('plain', '1');
     if (viewer.rev) {
       params.set('rev', viewer.rev.sha);
       if (viewer.rev.from !== viewer.path)
@@ -1280,8 +1283,9 @@ export function App() {
       line: number | null,
       mode: 'push' | 'replace',
       rev: ViewerRev | null = null,
+      plain = false,
     ) => {
-      const next = { path, line, rev };
+      const next = { path, line, rev, plain };
       const url = buildUrl(viewRef.current, next);
       if (mode === 'push') pushEntry('viewer', url);
       else replaceEntry('viewer', url);
@@ -1296,7 +1300,7 @@ export function App() {
   );
 
   const viewFile = useCallback(
-    (path: string) => openViewer(path, null, 'push'),
+    (path: string) => openViewer(path, null, 'push', null, true),
     [openViewer],
   );
 
@@ -2259,6 +2263,10 @@ export function App() {
     () => new Map(files.map((file) => [file.path, file])),
     [files],
   );
+  const viewerDiff = useMemo(
+    () => diff?.files.find((file) => file.path === viewer?.path),
+    [diff, viewer?.path],
+  );
   const pathInfo = useCallback(
     (path: string): PathInfo => ({
       file: filesByPath.get(path) ?? null,
@@ -2585,6 +2593,9 @@ export function App() {
               diffFile={
                 viewer.rev ? null : (filesByPath.get(viewer.path) ?? null)
               }
+              fullDiff={viewer.rev ? null : (viewerDiff ?? null)}
+              plain={viewer.plain}
+              onPlain={(plain) => setViewer({ ...viewer, plain })}
               viewedState={viewedStates.get(viewer.path) ?? 'none'}
               isWide={isWide}
               active={

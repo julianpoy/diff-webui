@@ -83,6 +83,65 @@ export interface LinePosition {
   offset: number;
 }
 
+function placeLine(body: Element, position: LinePosition): boolean {
+  const row = body.querySelector(
+    `.ln[data-side="new"][data-line="${position.line}"]`,
+  );
+  if (!row) return false;
+  body.scrollTop +=
+    row.getBoundingClientRect().top -
+    body.getBoundingClientRect().top -
+    position.offset;
+  return true;
+}
+
+const userInput = ['wheel', 'touchmove', 'pointerdown', 'keydown'];
+let stopSettling: () => void = () => undefined;
+
+export function restoreLine(position: LinePosition): boolean {
+  const body = document.querySelector('.viewer-body');
+  if (!body || !placeLine(body, position)) return false;
+  stopSettling();
+  let timer = 0;
+  const stop = () => {
+    window.clearTimeout(timer);
+    for (const type of userInput) window.removeEventListener(type, stop, true);
+  };
+  const settle = (attempt: number) => {
+    placeLine(body, position);
+    if (attempt < 3) timer = window.setTimeout(() => settle(attempt + 1), 80);
+    else stop();
+  };
+  timer = window.setTimeout(() => settle(1), 80);
+  for (const type of userInput)
+    window.addEventListener(type, stop, { capture: true, passive: true });
+  stopSettling = stop;
+  return true;
+}
+
+function positionOf(row: Element, body: Element): LinePosition {
+  return {
+    line: Number(row.getAttribute('data-line')),
+    offset: row.getBoundingClientRect().top - body.getBoundingClientRect().top,
+  };
+}
+
+function captureTarget(): LinePosition | null {
+  const body = document.querySelector('.viewer-body');
+  const row = body?.querySelector('.ln-target');
+  if (!body || !row) return null;
+  const position = positionOf(row, body);
+  return position.offset >= 0 && position.offset < body.clientHeight
+    ? position
+    : null;
+}
+
+export function keepLine(change: () => void) {
+  const position = captureTarget() ?? captureLine();
+  change();
+  if (position) restoreLine(position);
+}
+
 export function captureLine(): LinePosition | null {
   const body = document.querySelector('.viewer-body');
   if (!body) return null;
@@ -92,11 +151,7 @@ export function captureLine(): LinePosition | null {
       .elementsFromPoint(box.left + box.width / 2, y)
       .filter((element) => body.contains(element));
     const row = firstMatch(stack, '.ln[data-side="new"]');
-    if (row)
-      return {
-        line: Number(row.getAttribute('data-line')),
-        offset: row.getBoundingClientRect().top - box.top,
-      };
+    if (row) return positionOf(row, body);
   }
   return null;
 }

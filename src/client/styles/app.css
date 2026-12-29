@@ -231,6 +231,10 @@ pre {
   color: var(--accent);
 }
 
+.icon-button.on {
+  color: var(--accent);
+}
+
 .count-badge {
   position: absolute;
   top: 3px;
@@ -3000,6 +3004,11 @@ mark.find-hit.find-current {
   white-space: nowrap;
 }
 
+.viewer-path .status-icon {
+  align-self: center;
+  margin-right: 6px;
+}
+
 .viewer-path .path-dir {
   overflow: hidden;
   min-width: 0;
@@ -3252,6 +3261,7 @@ mark.find-hit.find-current {
   overflow: auto;
 }
 
+.ln-removed .gutter,
 .viewer-lines.read-only .gutter {
   cursor: default;
 }
