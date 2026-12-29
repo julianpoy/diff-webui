@@ -17,7 +17,7 @@ import type { DiffFile, Hunk, LineKind, Segment } from '../../shared/schema.ts';
 import type { Range } from '../../shared/search.ts';
 import { api } from '../api.ts';
 import { lineMarks, useFind } from '../find.ts';
-import { computeGaps, type Gap } from '../gaps.ts';
+import { computeGaps, headerFrom, type Gap } from '../gaps.ts';
 import { atFileLevel, useDiffActions } from '../diffContext.ts';
 import { lineOf, useLineDrag } from '../lineDrag.ts';
 import { selectionFor } from '../lineSelection.ts';
@@ -400,21 +400,26 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
         remaining > 0 ||
         size === 0 ||
         stageLabel !== null;
-      if (gap.end !== null)
-        pushRevealed(gap, gap.end - expansion.bottom + 1, gap.end);
+      const pushBottom = () => {
+        if (gap.end !== null)
+          pushRevealed(gap, gap.end - expansion.bottom + 1, gap.end);
+      };
+      if (remaining === 0) pushBottom();
       if (hunk && showHeader) {
         result.push({
           type: 'hunk',
           key: `h${gapIndex}`,
           hunkIndex: gapIndex,
           gapIndex,
-          header: hunk.header,
+          header:
+            remaining === 0 ? hunk.header : headerFrom(hunk, expansion.bottom),
           section: hunk.section,
           remaining: size === 0 ? 0 : remaining,
           first: gapIndex === 0,
           last: false,
         });
       }
+      if (remaining !== 0) pushBottom();
       hunk?.lines.forEach((line, lineIndex) => {
         result.push({
           type: 'line',

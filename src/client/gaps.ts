@@ -34,3 +34,10 @@ export function computeGaps(hunks: Hunk[], total: number | null): Gap[] {
   }
   return gaps;
 }
+
+export function headerFrom(hunk: Hunk, linesAbove: number): string {
+  if (linesAbove === 0) return hunk.header;
+  const range = (start: number, lines: number) =>
+    `${first(start, lines) - linesAbove},${lines + linesAbove}`;
+  return `@@ -${range(hunk.oldStart, hunk.oldLines)} +${range(hunk.newStart, hunk.newLines)} @@`;
+}

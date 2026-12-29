@@ -1,6 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import {
   commentOnSelection,
   fileSection,
@@ -11,6 +11,14 @@ import {
 } from './helpers.ts';
 
 const fixture = resolve('.tmp/e2e-readonly/demo-app');
+
+function rowBefore(separator: Locator) {
+  return separator.locator('xpath=preceding-sibling::*[1]');
+}
+
+function rowAfter(separator: Locator) {
+  return separator.locator('xpath=following-sibling::*[1]');
+}
 
 test('shows every changed file with its status', async ({ page }) => {
   await openApp(page);
@@ -221,6 +229,28 @@ test('reveals hidden context lines', async ({ page }) => {
   ).toContainText('createServer');
   await expect(section.locator('.ln-expanded')).toHaveCount(8);
   await expect(section.locator('.hunk-row')).toHaveCount(1);
+});
+
+test('shows expanded lines on the side of the arrow that was used', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  const separator = section.locator('.hunk-row', { hasText: 'function_54' });
+  await separator
+    .getByRole('button', { name: 'Show more lines above this change' })
+    .click();
+  await expect(section.locator('.ln-expanded')).toHaveCount(20);
+  await expect(separator).toContainText('@@ -202,27 +203,28 @@');
+  await expect(rowAfter(separator)).toHaveAttribute('data-line', '203');
+  await expect(rowBefore(separator)).toHaveAttribute('data-line', '49');
+
+  await separator
+    .getByRole('button', { name: 'Show more lines below the previous change' })
+    .click();
+  await expect(section.locator('.ln-expanded')).toHaveCount(40);
+  await expect(rowAfter(separator)).toHaveAttribute('data-line', '203');
+  await expect(rowBefore(separator)).toHaveAttribute('data-line', '69');
 });
 
 test('loads large and generated files on demand', async ({ page }) => {
