@@ -4,8 +4,10 @@ import {
   ChevronsDownUp,
   Copy,
   Ellipsis,
+  FileClock,
   FileMinus,
   FilePlus,
+  FileText,
   MessageSquarePlus,
   Minus,
   Plus,
@@ -393,7 +395,29 @@ export const FileDiff = memo(function FileDiff({
   const menu = useMenu();
   const commentCount = comments.length;
 
-  const items: MenuEntry[] = [
+  const items: MenuEntry[] = [];
+  if (file.status !== 'deleted' && !file.submodule) {
+    items.push({
+      key: 'view-file',
+      label: 'View file',
+      icon: <FileText size={16} />,
+      onSelect: () => actions.viewFile(file.path),
+    });
+  }
+  if (
+    file.status !== 'added' &&
+    file.status !== 'untracked' &&
+    !file.submodule &&
+    actions.oldRev
+  ) {
+    items.push({
+      key: 'view-previous',
+      label: 'View previous version',
+      icon: <FileClock size={16} />,
+      onSelect: () => actions.viewPrevious(file),
+    });
+  }
+  items.push(
     {
       key: 'copy-path',
       label: 'Copy path',
@@ -431,7 +455,7 @@ export const FileDiff = memo(function FileDiff({
       icon: <ChevronsDownUp size={16} />,
       onSelect: () => actions.toggleCollapsed(file),
     },
-  ];
+  );
   if (actions.allowStaging && (file.canStage || file.canUnstage)) {
     items.push('separator');
     if (file.canStage) {

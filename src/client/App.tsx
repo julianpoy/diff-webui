@@ -1274,6 +1274,44 @@ export function App() {
     [],
   );
 
+  const openViewer = useCallback(
+    (
+      path: string,
+      line: number | null,
+      mode: 'push' | 'replace',
+      rev: ViewerRev | null = null,
+    ) => {
+      const next = { path, line, rev };
+      const url = buildUrl(viewRef.current, next);
+      if (mode === 'push') pushEntry('viewer', url);
+      else replaceEntry('viewer', url);
+      setViewer(next);
+      setViewerPosition(null);
+      setViewerFind(null);
+      setSearchOpen(null);
+      setTreeOpen(false);
+      if (!isWide) setDrawerOpen(false);
+    },
+    [isWide],
+  );
+
+  const viewFile = useCallback(
+    (path: string) => openViewer(path, null, 'push'),
+    [openViewer],
+  );
+
+  const oldRev = diff?.oldRev ?? null;
+  const viewPrevious = useCallback(
+    (file: DiffFile) => {
+      if (oldRev)
+        openViewer(file.oldPath ?? file.path, null, 'push', {
+          sha: oldRev,
+          from: file.path,
+        });
+    },
+    [openViewer, oldRev],
+  );
+
   const actions: DiffActions = useMemo(
     () => ({
       view: diffView ?? view,
@@ -1292,6 +1330,9 @@ export function App() {
       mergePalette,
       loadFile,
       toggleViewed,
+      oldRev,
+      viewFile,
+      viewPrevious,
       showSinceViewed,
       toggleCollapsed,
       stageFile,
@@ -1316,6 +1357,9 @@ export function App() {
       mergePalette,
       loadFile,
       toggleViewed,
+      oldRev,
+      viewFile,
+      viewPrevious,
       showSinceViewed,
       toggleCollapsed,
       stageFile,
@@ -1584,27 +1628,6 @@ export function App() {
     setFindCurrent(null);
     findAnchor.current = null;
   }, []);
-
-  const openViewer = useCallback(
-    (
-      path: string,
-      line: number | null,
-      mode: 'push' | 'replace',
-      rev: ViewerRev | null = null,
-    ) => {
-      const next = { path, line, rev };
-      const url = buildUrl(viewRef.current, next);
-      if (mode === 'push') pushEntry('viewer', url);
-      else replaceEntry('viewer', url);
-      setViewer(next);
-      setViewerPosition(null);
-      setViewerFind(null);
-      setSearchOpen(null);
-      setTreeOpen(false);
-      if (!isWide) setDrawerOpen(false);
-    },
-    [isWide],
-  );
 
   const closeViewer = useCallback(() => {
     if (historyLayer() === 'viewer') {
@@ -2543,6 +2566,10 @@ export function App() {
               path={viewer.path}
               line={viewer.line}
               position={viewerPosition}
+              hasCurrent={
+                filesByPath.get(viewer.rev?.from ?? viewer.path)?.status !==
+                'deleted'
+              }
               rev={viewer.rev}
               onOpenVersion={(rev) =>
                 openViewer(

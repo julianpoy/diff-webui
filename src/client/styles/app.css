@@ -3252,7 +3252,7 @@ mark.find-hit.find-current {
   overflow: auto;
 }
 
-.preview .gutter {
+.viewer-lines.read-only .gutter {
   cursor: default;
 }
 

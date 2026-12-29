@@ -1,7 +1,12 @@
 import { createHash } from 'node:crypto';
 import { lstat, readFile, readlink, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, relative, sep } from 'node:path';
-import { diffEnds, hunkStagingMode, type DiffEnd } from '../shared/layers.ts';
+import {
+  diffEnds,
+  hunkStagingMode,
+  stagedRev,
+  type DiffEnd,
+} from '../shared/layers.ts';
 import type {
   BaseInfo,
   Commit,
@@ -1029,6 +1034,13 @@ function comparePaths(a: string, b: string): number {
   return aParts.length - bParts.length;
 }
 
+function oldRevOf(collected: Collected): string | null {
+  const from = collected.ends?.from;
+  if (from === 'base') return collected.start;
+  if (from === 'head') return collected.tip;
+  return from === 'index' ? stagedRev : null;
+}
+
 export async function diffResponse(params: DiffParams): Promise<DiffResponse> {
   const built = await buildDiff(params, null, { deferLarge: true });
   const { collected } = built;
@@ -1046,6 +1058,7 @@ export async function diffResponse(params: DiffParams): Promise<DiffResponse> {
     layers: params.layers,
     base,
     headSha: collected.head,
+    oldRev: oldRevOf(collected),
     files: built.files,
     palette: getPalette(),
     hunkStaging: hunkStagingMode(params.layers, params.ignoreWhitespace),
@@ -1191,7 +1204,7 @@ export async function sideContext(params: DiffParams): Promise<SideContext> {
 }
 
 export function checkRev(rev: string | null): string | null {
-  if (rev !== null && !shaPattern.test(rev))
+  if (rev !== null && rev !== stagedRev && !shaPattern.test(rev))
     throw new RequestError(400, 'Invalid commit');
   return rev;
 }
@@ -1202,6 +1215,8 @@ export async function readVersion(
   side: 'old' | 'new',
   rev: string | null,
 ): Promise<Buffer | null> {
+  if (rev === stagedRev)
+    return readSide(params.cwd, 'index', path, { base: null, head: null });
   if (rev !== null)
     return readSide(params.cwd, 'head', path, { base: null, head: rev });
   const ends = diffEnds(params.layers);

@@ -510,6 +510,26 @@ describe('file history', () => {
     ).rejects.toMatchObject({ status: 400 });
   });
 
+  it('says which version the old side comes from', async () => {
+    const rev = (name: string) =>
+      execFileSync('git', ['rev-parse', name], { cwd: repo }).toString().trim();
+    const oldRev = async (layers: Parameters<typeof params>[0]) =>
+      (await diffResponse(params(layers))).oldRev;
+    expect(await oldRev(['commits', 'staged', 'unstaged'])).toBe(rev('main'));
+    expect(await oldRev(['staged', 'unstaged'])).toBe(rev('HEAD'));
+    expect(await oldRev(['unstaged'])).toBe('index');
+    expect(await oldRev(['untracked'])).toBeNull();
+  });
+
+  it('reads the staged version of a file', async () => {
+    const lines = async (rev: string | null) =>
+      (
+        await contextLines(params(['unstaged']), 'src/indent.ts', 1, 100, rev)
+      ).lines.map((segs) => segs.map(([text]) => text).join(''));
+    expect(await lines(null)).toContain('    return 1;');
+    expect(await lines('index')).toContain('  return 1;');
+  });
+
   it('keeps the old name of a renamed file and skips deletions', () => {
     const sha = (digit: string) => digit.repeat(40);
     const out = [

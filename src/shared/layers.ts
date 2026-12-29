@@ -75,6 +75,8 @@ export function diffEnds(
   return { from, to };
 }
 
+export const stagedRev = 'index';
+
 export function parseLayers(value: string | null | undefined): Layer[] | null {
   if (value === null || value === undefined) return null;
   if (value === '' || value === 'none') return [];

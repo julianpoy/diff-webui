@@ -23,6 +23,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import type { DiffFile, HistoryCommit, Segment } from '../../shared/schema.ts';
+import { stagedRev } from '../../shared/layers.ts';
 import { matcher, type Range } from '../../shared/search.ts';
 import { api, ApiError, type ViewParams } from '../api.ts';
 import { copyText } from '../clipboard.ts';
@@ -241,6 +242,7 @@ interface FileViewerProps {
   line: number | null;
   position: LinePosition | null;
   rev: ViewerRev | null;
+  hasCurrent: boolean;
   onOpenVersion: (commit: HistoryCommit | null) => void;
   view: ViewParams;
   diffFile: DiffFile | null;
@@ -260,6 +262,7 @@ export function FileViewer(props: FileViewerProps) {
   const { path, view, active, diffFile, onClose } = props;
   const actions = useDiffActions();
   const sha = props.rev?.sha ?? null;
+  const staged = sha === stagedRev;
   const file = useWholeFile(view, path, sha, props.onLang);
   const [historyOpen, setHistoryOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -595,11 +598,11 @@ export function FileViewer(props: FileViewerProps) {
   } else {
     body = (
       <div
-        className="hunks viewer-lines"
+        className={`hunks viewer-lines${staged ? ' read-only' : ''}`}
         style={digitsStyle(last)}
         onClick={(event) => {
           const element = event.target;
-          if (!(element instanceof Element)) return;
+          if (staged || !(element instanceof Element)) return;
           const add = element.closest('[data-line-add]');
           const addPoint = add ? lineOf(add) : null;
           if (addPoint) {
@@ -612,8 +615,8 @@ export function FileViewer(props: FileViewerProps) {
           if (point)
             actions.pickLine({ path, ...point, origin: 'viewer' }, 'tap');
         }}
-        onPointerDown={drag.onPointerDown}
-        onMouseDown={drag.onMouseDown}
+        onPointerDown={staged ? undefined : drag.onPointerDown}
+        onMouseDown={staged ? undefined : drag.onMouseDown}
       >
         <div className="hunks-inner">
           {blocks.map((offset) => (
@@ -654,7 +657,7 @@ export function FileViewer(props: FileViewerProps) {
                           selection &&
                           selection.end === number,
                         )}
-                        canComment
+                        canComment={!staged}
                       />
                       {threads || composerHere ? (
                         <div className="ln-thread" key={anchorKey}>
@@ -704,7 +707,7 @@ export function FileViewer(props: FileViewerProps) {
             {diffFile ? (
               <ViewedToggle file={diffFile} viewedState={props.viewedState} />
             ) : null}
-            {sha ? (
+            {sha && props.hasCurrent ? (
               <button
                 type="button"
                 className="button"
@@ -720,11 +723,13 @@ export function FileViewer(props: FileViewerProps) {
               <span className="path-name">{name}</span>
             </span>
             <span className="viewer-subtitle">
-              {sha
-                ? `At commit ${sha.slice(0, 7)}`
-                : diffFile
-                  ? 'Changed in this diff'
-                  : 'Not in this diff'}
+              {staged
+                ? 'Staged version, read only'
+                : sha
+                  ? `At commit ${sha.slice(0, 7)}`
+                  : diffFile
+                    ? 'Changed in this diff'
+                    : 'Not in this diff'}
               {file.total > 0 ? ` · ${file.total.toLocaleString()} lines` : ''}
             </span>
           </div>
@@ -915,7 +920,7 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
   const last = shown.first + shown.lines.length - 1;
   return (
     <div className="preview" ref={bodyRef}>
-      <div className="hunks viewer-lines" style={digitsStyle(last)}>
+      <div className="hunks viewer-lines read-only" style={digitsStyle(last)}>
         <div className="hunks-inner">
           {shown.lines.map((segs, index) => {
             const number = shown.first + index;

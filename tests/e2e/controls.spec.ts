@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   commentOnSelection,
   expectStickyFilter,
@@ -121,6 +121,59 @@ test('copies a file path from the file menu', async ({ page }) => {
     .click();
   await page.getByRole('menuitem', { name: 'Copy path' }).click();
   await expect(page.locator('.toast')).toContainText('Path copied');
+});
+
+async function fileMenu(page: Page, path: string, item: string) {
+  await page.getByRole('button', { name: `More actions for ${path}` }).click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
+
+test('opens the current and the previous version from the file menu', async ({
+  page,
+}) => {
+  await openApp(page);
+  const viewer = page.locator('.viewer');
+  await fileMenu(page, 'src/server.ts', 'View file');
+  await expect(viewer).toContainText('retries: 5');
+  await expect(viewer).toContainText('import { createServer }');
+  await page.getByRole('button', { name: 'Close file' }).click();
+
+  await fileMenu(page, 'src/modern/new-name.ts', 'View previous version');
+  await expect(viewer.locator('.viewer-path')).toHaveText(
+    'src/legacy/old-name.ts',
+  );
+  await expect(viewer).toContainText('legacy = true');
+  await expect(viewer.locator('.viewer-subtitle')).toContainText('At commit');
+  await page.getByRole('button', { name: 'Current version' }).click();
+  await expect(viewer).toContainText('legacy = false');
+  await page.getByRole('button', { name: 'Close file' }).click();
+
+  await fileMenu(page, 'src/remove-me.js', 'View previous version');
+  await expect(viewer).toContainText('removeMe');
+  await expect(
+    page.getByRole('button', { name: 'Current version' }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close file' }).click();
+
+  await page
+    .getByRole('button', { name: 'More actions for src/new-feature.ts' })
+    .click();
+  await expect(page.getByRole('menuitem', { name: 'View file' })).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'View previous version' }),
+  ).toHaveCount(0);
+});
+
+test('opens the staged version without comments', async ({ page }) => {
+  await openApp(page, '?layers=unstaged');
+  await fileMenu(page, 'src/server.ts', 'View previous version');
+  const viewer = page.locator('.viewer');
+  await expect(viewer).toContainText('retries: 3');
+  await expect(viewer.locator('.viewer-subtitle')).toContainText(
+    'Staged version, read only',
+  );
+  await viewer.locator('.ln[data-line="2"] .gutter').click();
+  await expect(viewer.locator('.line-add')).toHaveCount(0);
 });
 
 test('comments on a whole file, then edits and deletes it', async ({
