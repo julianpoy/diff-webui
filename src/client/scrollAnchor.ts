@@ -67,3 +67,36 @@ export function restoreAnchor(anchor: ScrollAnchor | null) {
   if (Math.abs(delta) >= 1)
     window.scrollTo({ top: window.scrollY + delta, behavior: 'auto' });
 }
+
+export function anchorTop(anchor: ScrollAnchor): number | null {
+  const element = document.querySelector(anchor.selector);
+  if (element)
+    return window.scrollY + element.getBoundingClientRect().top - anchor.top;
+  const section = document.querySelector(anchor.file);
+  return section
+    ? window.scrollY + section.getBoundingClientRect().top - topOffset()
+    : null;
+}
+
+export interface LinePosition {
+  line: number;
+  offset: number;
+}
+
+export function captureLine(): LinePosition | null {
+  const body = document.querySelector('.viewer-body');
+  if (!body) return null;
+  const box = body.getBoundingClientRect();
+  for (let y = box.top + 1; y < box.bottom; y += 16) {
+    const stack = document
+      .elementsFromPoint(box.left + box.width / 2, y)
+      .filter((element) => body.contains(element));
+    const row = firstMatch(stack, '.ln[data-side="new"]');
+    if (row)
+      return {
+        line: Number(row.getAttribute('data-line')),
+        offset: row.getBoundingClientRect().top - box.top,
+      };
+  }
+  return null;
+}

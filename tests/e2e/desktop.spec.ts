@@ -427,6 +427,8 @@ test('shows changes after opening one file from another', async ({ page }) => {
     ),
   ).toBeInViewport();
   await page.goBack();
+  await expect(page.locator('.viewer-path')).toHaveText('src/timers.ts');
+  await page.goBack();
   await expect(page.locator('.viewer-subtitle')).toContainText(
     'Not in this diff',
   );
@@ -548,4 +550,79 @@ test('moves through file history with vim keys and arrow keys', async ({
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await expect(page.locator('.viewer')).toBeVisible();
+});
+
+function lineTop(page: Page, selector: string) {
+  return page
+    .locator(selector)
+    .evaluate((element) => Math.round(element.getBoundingClientRect().top));
+}
+
+async function searchAndOpen(page: Page, query: string) {
+  await page.keyboard.press('Control+Shift+F');
+  await page
+    .getByRole('searchbox', { name: 'Search text in the repo' })
+    .fill(query);
+  await expect(page.locator('.search-spinner')).toHaveCount(0);
+  await page.locator('.result-row').first().click();
+  await expect(page.locator('.search-overlay')).toHaveCount(0);
+}
+
+test('goes back to the same place in the diff and in open files', async ({
+  page,
+}) => {
+  await openApp(page);
+  const diffLine =
+    '.file[data-path="app/models.py"] .ln[data-side="new"][data-line="225"]';
+  await page
+    .locator(diffLine)
+    .evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  const diffTop = await lineTop(page, diffLine);
+
+  await searchAndOpen(page, 'function_70');
+  const viewerLine = '.viewer .ln[data-line="150"]';
+  await expect(page.locator('.viewer .ln-target')).toBeInViewport();
+  await page
+    .locator(viewerLine)
+    .evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  const viewerTop = await lineTop(page, viewerLine);
+
+  await searchAndOpen(page, 'retries: 5');
+  await expect(page.locator('.viewer-path')).toHaveText('src/server.ts');
+  await page.getByRole('button', { name: 'Show changes' }).click();
+  await expect(
+    page.locator('.file[data-path="src/server.ts"] .ln[data-line="29"]').last(),
+  ).toBeInViewport();
+
+  await page.goBack();
+  await expect(page.locator('.viewer-path')).toHaveText('src/server.ts');
+  await page.goBack();
+  await expect(page.locator('.viewer-path')).toHaveText('app/models.py');
+  await expect.poll(() => lineTop(page, viewerLine)).toBe(viewerTop);
+  await page.goBack();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect.poll(() => lineTop(page, diffLine)).toBe(diffTop);
+  await page.goForward();
+  await expect(page.locator('.viewer-path')).toHaveText('app/models.py');
+  await expect.poll(() => lineTop(page, viewerLine)).toBe(viewerTop);
+});
+
+test('goes back after a jump from the file list', async ({ page }) => {
+  await openApp(page);
+  const line =
+    '.file[data-path="app/models.py"] .ln[data-side="new"][data-line="225"]';
+  await page
+    .locator(line)
+    .evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  const top = await lineTop(page, line);
+  const jump = page.locator('.drawer .file-row', { hasText: 'timers.ts' });
+  const header = fileSection(page, 'src/timers.ts').locator('.file-header');
+  await jump.click();
+  await expect(header).toBeInViewport();
+  await expect(page.locator('.file-row.active')).toContainText('timers.ts');
+  await jump.click();
+  await page.goBack();
+  await expect.poll(() => lineTop(page, line)).toBe(top);
+  await page.goForward();
+  await expect(header).toBeInViewport();
 });

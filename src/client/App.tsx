@@ -88,11 +88,19 @@ import {
   type LineTarget,
   type PickMode,
 } from './lineSelection.ts';
+import {
+  enterEntry,
+  historyLayer,
+  pushEntry,
+  replaceEntry,
+} from './navigation.ts';
 import { lockScroll } from './scrollLock.ts';
 import {
+  anchorTop,
   captureAnchor,
   restoreAnchor,
   topOffset,
+  type LinePosition,
   type ScrollAnchor,
 } from './scrollAnchor.ts';
 import {
@@ -158,15 +166,6 @@ interface ViewerState {
   path: string;
   line: number | null;
   rev: ViewerRev | null;
-}
-
-const historyStateSchema = z.object({
-  layer: z.enum(['viewer', 'search', 'tree']),
-});
-
-function historyLayer(): 'viewer' | 'search' | 'tree' | null {
-  const parsed = historyStateSchema.safeParse(window.history.state);
-  return parsed.success ? parsed.data.layer : null;
 }
 
 function viewerFromUrl(): ViewerState | null {
@@ -304,6 +303,13 @@ function absoluteTop(element: Element): number {
   return element.getBoundingClientRect().top + window.scrollY;
 }
 
+function isAtFile(section: HTMLElement | undefined): boolean {
+  if (!section) return false;
+  const end = document.documentElement.scrollHeight - window.innerHeight;
+  const top = Math.min(end, absoluteTop(section) - topOffset());
+  return Math.abs(window.scrollY - top) < 4;
+}
+
 export function App() {
   const settings = useSettings();
   const theme = useResolvedTheme();
@@ -354,6 +360,9 @@ export function App() {
   } | null>(null);
   const [viewer, setViewer] = useState<ViewerState | null>(viewerFromUrl);
   const [viewerFind, setViewerFind] = useState<ViewerFindRequest | null>(null);
+  const [viewerPosition, setViewerPosition] = useState<LinePosition | null>(
+    null,
+  );
   const viewerRef = useRef(viewer);
   viewerRef.current = viewer;
   const [searchOpen, setSearchOpen] = useState<{ query: string } | null>(null);
@@ -884,31 +893,59 @@ export function App() {
 
   const scrollJob = useRef(0);
 
-  const scrollToPath = useCallback(
-    (path: string, line?: { side: string; line: number }) => {
-      ensureRendered(path);
+  const jumpingTo = useRef<string | null>(null);
+
+  const scrollToTarget = useCallback(
+    (find: () => number | null, path: string | null = null) => {
       const job = ++scrollJob.current;
+      jumpingTo.current = path;
       let landed: number | null = null;
       const go = (attempt: number) => {
         if (job !== scrollJob.current) return;
-        if (landed !== null && Math.abs(window.scrollY - landed) > 1) return;
-        const section = sections.current.get(path);
-        if (!section) return;
-        const offset = topOffset();
-        let target = absoluteTop(section) - offset;
-        if (line) {
-          const row = section.querySelector(
-            `.ln[data-side="${line.side}"][data-line="${line.line}"]`,
-          );
-          if (row) target = absoluteTop(row) - offset - 96;
+        const moved = landed !== null && Math.abs(window.scrollY - landed) > 1;
+        const target = moved ? null : find();
+        if (target !== null) {
+          window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
+          landed = window.scrollY;
         }
-        window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
-        landed = window.scrollY;
-        if (attempt < 3) window.setTimeout(() => go(attempt + 1), 80);
+        if (target !== null && attempt < 3)
+          window.setTimeout(() => go(attempt + 1), 80);
+        else jumpingTo.current = null;
       };
       go(0);
     },
-    [ensureRendered],
+    [],
+  );
+
+  const scrollToPath = useCallback(
+    (path: string, line?: { side: string; line: number }) => {
+      ensureRendered(path);
+      scrollToTarget(() => {
+        const section = sections.current.get(path);
+        if (!section) return null;
+        const offset = topOffset();
+        const row = line
+          ? section.querySelector(
+              `.ln[data-side="${line.side}"][data-line="${line.line}"]`,
+            )
+          : null;
+        return row
+          ? absoluteTop(row) - offset - 96
+          : absoluteTop(section) - offset;
+      }, path);
+    },
+    [ensureRendered, scrollToTarget],
+  );
+
+  const scrollToPathSoon = useCallback(
+    (path: string, line?: { side: string; line: number }) => {
+      const job = ++scrollJob.current;
+      jumpingTo.current = path;
+      window.requestAnimationFrame(() => {
+        if (job === scrollJob.current) scrollToPath(path, line);
+      });
+    },
+    [scrollToPath],
   );
 
   useEffect(() => {
@@ -1296,6 +1333,8 @@ export function App() {
 
   const selectFile = useCallback(
     (path: string) => {
+      if (jumpingTo.current !== path && !isAtFile(sections.current.get(path)))
+        pushEntry('diff', buildUrl(viewRef.current, null));
       if (!isWide) setDrawerOpen(false);
       const file = files.find((entry) => entry.path === path);
       if (file && isCollapsed(file) && viewedStates.get(path) !== 'viewed') {
@@ -1303,9 +1342,9 @@ export function App() {
           setCollapsedOverrides((current) => new Map(current).set(path, false)),
         );
       }
-      window.requestAnimationFrame(() => scrollToPath(path));
+      scrollToPathSoon(path);
     },
-    [files, isWide, isCollapsed, viewedStates, scrollToPath],
+    [files, isWide, isCollapsed, viewedStates, scrollToPathSoon],
   );
 
   const stepFile = useCallback(
@@ -1562,10 +1601,10 @@ export function App() {
     ) => {
       const next = { path, line, rev };
       const url = buildUrl(viewRef.current, next);
-      if (mode === 'push')
-        window.history.pushState({ layer: 'viewer' }, '', url);
-      else window.history.replaceState({ layer: 'viewer' }, '', url);
+      if (mode === 'push') pushEntry('viewer', url);
+      else replaceEntry('viewer', url);
       setViewer(next);
+      setViewerPosition(null);
       setViewerFind(null);
       setSearchOpen(null);
       setTreeOpen(false);
@@ -1580,13 +1619,16 @@ export function App() {
       return;
     }
     setViewer(null);
-    window.history.replaceState(null, '', buildUrl(viewRef.current, null));
+    replaceEntry('diff', buildUrl(viewRef.current, null));
   }, []);
 
   const showInDiff = useCallback(
     async (path: string, line: number | null) => {
       const file = filesRef.current.find((entry) => entry.path === path);
-      window.history.replaceState(null, '', buildUrl(viewRef.current, null));
+      const layer = historyLayer();
+      const url = buildUrl(viewRef.current, null);
+      if (layer === 'search' || layer === 'tree') replaceEntry('diff', url);
+      else pushEntry('diff', url);
       flushSync(() => {
         setViewer(null);
         setViewerFind(null);
@@ -1600,17 +1642,15 @@ export function App() {
         findOpenedSeen.current = false;
         flushSync(() => setFindOpened(open));
       }
-      window.requestAnimationFrame(() =>
-        scrollToPath(path, line ? { side: 'new', line } : undefined),
-      );
+      scrollToPathSoon(path, line ? { side: 'new', line } : undefined);
     },
-    [isWide, loadFile, naturallyCollapsed, scrollToPath],
+    [isWide, loadFile, naturallyCollapsed, scrollToPathSoon],
   );
 
   const openRepoSearch = useCallback(
     (query: string) => {
       if (historyLayer() !== 'search')
-        window.history.pushState({ layer: 'search' }, '', window.location.href);
+        pushEntry('search', window.location.href);
       flushSync(() => {
         if (!isWide) setDrawerOpen(false);
         setSearchOpen({ query });
@@ -1631,17 +1671,24 @@ export function App() {
 
   useEffect(() => {
     const onPop = () => {
-      const next = viewerFromUrl();
-      setViewer(next);
-      setViewerFind(null);
-      setSearchOpen((current) =>
-        historyLayer() === 'search' ? (current ?? { query: '' }) : null,
-      );
-      setTreeOpen(historyLayer() === 'tree');
+      const position = enterEntry();
+      const layer = historyLayer();
+      flushSync(() => {
+        setViewer(viewerFromUrl());
+        setViewerPosition(position?.viewer ?? null);
+        setViewerFind(null);
+        setSearchOpen((current) =>
+          layer === 'search' ? (current ?? { query: '' }) : null,
+        );
+        setTreeOpen(layer === 'tree');
+      });
+      if (!position) return;
+      const { anchor, top } = position;
+      scrollToTarget(() => (anchor ? anchorTop(anchor) : top));
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [scrollToTarget]);
 
   const overlayOpen = Boolean(viewer) || Boolean(searchOpen) || treeOpen;
   useEffect(() => {
@@ -1679,8 +1726,7 @@ export function App() {
   const pathsLoaded = repoPaths?.key === pathsKey;
   const openTree = useCallback(() => {
     if (!pathsLoaded) loadPaths();
-    if (historyLayer() !== 'tree')
-      window.history.pushState({ layer: 'tree' }, '', window.location.href);
+    if (historyLayer() !== 'tree') pushEntry('tree', window.location.href);
     flushSync(() => {
       if (!isWide) setDrawerOpen(false);
       setSearchOpen(null);
@@ -2162,19 +2208,18 @@ export function App() {
         !file.hunks.some((hunk) =>
           hunk.lines.some((line) => line.newNo === comment.end),
         ));
+    pushEntry('diff', buildUrl(viewRef.current, null));
     flushSync(() => {
       if (hidden) chooseSince(file, false);
       setCollapsedOverrides((current) =>
         new Map(current).set(file.path, false),
       );
     });
-    window.requestAnimationFrame(() =>
-      scrollToPath(
-        file.path,
-        comment.side === 'file'
-          ? undefined
-          : { side: comment.side, line: comment.end },
-      ),
+    scrollToPathSoon(
+      file.path,
+      comment.side === 'file'
+        ? undefined
+        : { side: comment.side, line: comment.end },
     );
   };
 
@@ -2504,6 +2549,7 @@ export function App() {
               key={`${viewer.path}@${viewer.rev?.sha ?? ''}`}
               path={viewer.path}
               line={viewer.line}
+              position={viewerPosition}
               rev={viewer.rev}
               onOpenVersion={(rev) =>
                 openViewer(

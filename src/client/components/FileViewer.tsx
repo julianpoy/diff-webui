@@ -30,6 +30,7 @@ import { atFileLevel, useDiffActions } from '../diffContext.ts';
 import { sameMatch, textMatches, type FindMatch } from '../find.ts';
 import { lineOf, useLineDrag } from '../lineDrag.ts';
 import { selectionFor } from '../lineSelection.ts';
+import type { LinePosition } from '../scrollAnchor.ts';
 import {
   commentAnchor,
   type ReviewComment,
@@ -235,6 +236,7 @@ export interface ViewerFindRequest {
 interface FileViewerProps {
   path: string;
   line: number | null;
+  position: LinePosition | null;
   rev: ViewerRev | null;
   onOpenVersion: (commit: HistoryCommit | null) => void;
   view: ViewParams;
@@ -264,6 +266,7 @@ export function FileViewer(props: FileViewerProps) {
   const deferredQuery = useDeferredValue(query);
   const [target, setTarget] = useState<number | null>(props.line);
   const scrolledFor = useRef<string | null>(null);
+  const restored = useRef<LinePosition | null>(null);
 
   const texts = useMemo(
     () => file.lines.map((segs) => segs.map((segment) => segment[0]).join('')),
@@ -299,8 +302,26 @@ export function FileViewer(props: FileViewerProps) {
     scrolledFor.current = null;
   }, [path, props.line]);
 
+  const { position } = props;
   useLayoutEffect(() => {
     const key = `${path}:${props.line ?? 0}`;
+    if (position && restored.current !== position) {
+      const body = bodyRef.current;
+      const row = body?.querySelector(
+        `.ln[data-side="new"][data-line="${position.line}"]`,
+      );
+      if (body && row) {
+        body.scrollTop +=
+          row.getBoundingClientRect().top -
+          body.getBoundingClientRect().top -
+          position.offset;
+        restored.current = position;
+        scrolledFor.current = key;
+        return;
+      }
+      if (!file.done) return;
+      restored.current = position;
+    }
     if (scrolledFor.current === key) return;
     if (props.line === null) {
       if (file.lines.length > 0) {
@@ -312,7 +333,7 @@ export function FileViewer(props: FileViewerProps) {
     if (file.lines.length < props.line && !file.done) return;
     if (scrollToLine(Math.min(props.line, file.lines.length), false))
       scrolledFor.current = key;
-  }, [path, props.line, file.lines.length, file.done, scrollToLine]);
+  }, [path, props.line, position, file.lines.length, file.done, scrollToLine]);
 
   const anchor = useRef<FindMatch | null>(null);
 
