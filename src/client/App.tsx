@@ -118,6 +118,7 @@ import {
 } from './state/review.ts';
 import { useIsWide, useResolvedTheme, useSettings } from './state/settings.ts';
 import { persistentStore, readStorage, writeStorage } from './state/store.ts';
+import { isTyping } from './typing.ts';
 
 const layersStore = persistentStore(
   'diff-webui:layers',
@@ -225,14 +226,6 @@ function pressesButton(target: EventTarget | null): boolean {
     target.closest(
       'button, a, label, summary, [role="button"], input[type="checkbox"]',
     ),
-  );
-}
-
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable ||
-      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
   );
 }
 
@@ -2562,7 +2555,10 @@ export function App() {
                 )
               }
               view={diffView ?? view}
-              inDiff={!viewer.rev && presentPaths.has(viewer.path)}
+              diffFile={
+                viewer.rev ? null : (filesByPath.get(viewer.path) ?? null)
+              }
+              viewedState={viewedStates.get(viewer.path) ?? 'none'}
               isWide={isWide}
               active={
                 !searchOpen && !treeOpen && !sheet && !(drawerOpen && !isWide)

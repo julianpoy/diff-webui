@@ -238,7 +238,7 @@ export function SettingsSheet({
             <dt>
               <kbd>v</kbd>
             </dt>
-            <dd>Toggle viewed on the current file</dd>
+            <dd>Toggle viewed on the current file, or on the open file</dd>
             <dt>
               <kbd>n</kbd>
             </dt>

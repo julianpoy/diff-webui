@@ -10,14 +10,7 @@ import {
   Minus,
   Plus,
 } from 'lucide-react';
-import {
-  memo,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { DiffFile } from '../../shared/schema.ts';
 import { api } from '../api.ts';
 import { copyText } from '../clipboard.ts';
@@ -29,6 +22,7 @@ import { Menu, useMenu, type MenuEntry } from './Menu.tsx';
 import { StatusIcon, statusLabel } from './StatusIcon.tsx';
 import { toast } from './Toasts.tsx';
 import { CommentThread } from './Comments.tsx';
+import { ViewedToggle } from './ViewedToggle.tsx';
 
 export type ViewedState = 'viewed' | 'changed' | 'none';
 
@@ -458,8 +452,6 @@ export const FileDiff = memo(function FileDiff({
     }
   }
 
-  const stop = (event: MouseEvent) => event.stopPropagation();
-
   return (
     <section
       className={`file${collapsed ? ' collapsed' : ''}${viewedState === 'viewed' ? ' viewed' : ''}`}
@@ -510,16 +502,7 @@ export const FileDiff = memo(function FileDiff({
         >
           <Ellipsis size={18} />
         </button>
-        <label className="viewed-toggle" onClick={stop}>
-          <input
-            type="checkbox"
-            checked={viewedState === 'viewed'}
-            onChange={() => actions.toggleViewed(file)}
-            aria-label={`Mark ${file.path} as viewed`}
-          />
-          <span className="viewed-box" aria-hidden="true" />
-          <span className="viewed-label">Viewed</span>
-        </label>
+        <ViewedToggle file={file} viewedState={viewedState} />
       </div>
       <Menu
         anchor={menu.anchor}

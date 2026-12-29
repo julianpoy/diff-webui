@@ -2914,6 +2914,10 @@ mark.find-hit.find-current {
   font-size: 13px;
 }
 
+.viewer-actions .viewed-label {
+  display: inline;
+}
+
 .viewer-tools {
   display: flex;
   flex: none;

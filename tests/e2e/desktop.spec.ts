@@ -626,3 +626,25 @@ test('goes back after a jump from the file list', async ({ page }) => {
   await page.goForward();
   await expect(header).toBeInViewport();
 });
+
+test('marks a file as viewed from the file viewer', async ({ page }) => {
+  await openApp(page);
+  await searchAndOpen(page, 'retries: 5');
+  const viewer = page.locator('.viewer');
+  const viewed = viewer.getByLabel('Mark src/server.ts as viewed');
+  const row = page.locator('.drawer .file-row', { hasText: 'server.ts' });
+  await expect(viewed).not.toBeChecked();
+  await viewer.locator('.viewed-toggle').click();
+  await expect(viewed).toBeChecked();
+  await expect(row).toHaveClass(/viewed/);
+  await page.keyboard.press('v');
+  await expect(viewed).not.toBeChecked();
+  await page.keyboard.press('v');
+  await page.getByRole('button', { name: 'Close file' }).click();
+  await expect(fileSection(page, 'src/server.ts')).toHaveClass(/collapsed/);
+
+  await page.locator('#file-filter').fill('format');
+  await page.locator('.other-files .file-row').first().click();
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator('.viewed-toggle')).toHaveCount(0);
+});

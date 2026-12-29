@@ -22,7 +22,7 @@ import {
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
-import type { HistoryCommit, Segment } from '../../shared/schema.ts';
+import type { DiffFile, HistoryCommit, Segment } from '../../shared/schema.ts';
 import { matcher, type Range } from '../../shared/search.ts';
 import { api, ApiError, type ViewParams } from '../api.ts';
 import { copyText } from '../clipboard.ts';
@@ -36,13 +36,16 @@ import {
   type ReviewComment,
   type SnippetLine,
 } from '../state/review.ts';
+import { isTyping } from '../typing.ts';
 import { AddButton, hoverHandlers } from './AddButton.tsx';
 import { Code } from './Code.tsx';
 import { CommentThread } from './Comments.tsx';
+import type { ViewedState } from './FileDiff.tsx';
 import { FindBar } from './FindBar.tsx';
 import { HistoryPanel } from './HistoryPanel.tsx';
 import { selectedText } from './SelectionBar.tsx';
 import { toast } from './Toasts.tsx';
+import { ViewedToggle } from './ViewedToggle.tsx';
 
 const chunkSize = 2000;
 const maxLines = 20000;
@@ -240,7 +243,8 @@ interface FileViewerProps {
   rev: ViewerRev | null;
   onOpenVersion: (commit: HistoryCommit | null) => void;
   view: ViewParams;
-  inDiff: boolean;
+  diffFile: DiffFile | null;
+  viewedState: ViewedState;
   isWide: boolean;
   active: boolean;
   comments: ReviewComment[];
@@ -253,7 +257,7 @@ interface FileViewerProps {
 }
 
 export function FileViewer(props: FileViewerProps) {
-  const { path, view, active, onClose } = props;
+  const { path, view, active, diffFile, onClose } = props;
   const actions = useDiffActions();
   const sha = props.rev?.sha ?? null;
   const file = useWholeFile(view, path, sha, props.onLang);
@@ -459,15 +463,11 @@ export function FileViewer(props: FileViewerProps) {
   }, [request, openFind]);
 
   const hasSelection = actions.selection?.origin === 'viewer';
-  const { clearSelection } = actions;
+  const { clearSelection, toggleViewed } = actions;
 
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      const typing =
-        event.target instanceof HTMLElement &&
-        (event.target.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName));
       const command = (event.metaKey || event.ctrlKey) && !event.altKey;
       const letter = event.key.toLowerCase();
       if (command && !event.shiftKey && letter === 'f') {
@@ -481,8 +481,15 @@ export function FileViewer(props: FileViewerProps) {
         else if (!event.shiftKey) openFind(selectedText());
         return;
       }
-      if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (
+        isTyping(event.target) ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      )
+        return;
       if (event.key === '/') openFind(selectedText());
+      else if (event.key === 'v' && diffFile) toggleViewed(diffFile);
       else if (event.key === 'n' && findOpen && query) step(1);
       else if (event.key === 'N' && findOpen && query) step(-1);
       else if (event.key === 'Escape') {
@@ -504,6 +511,8 @@ export function FileViewer(props: FileViewerProps) {
     onClose,
     hasSelection,
     clearSelection,
+    diffFile,
+    toggleViewed,
   ]);
 
   const composer =
@@ -683,7 +692,7 @@ export function FileViewer(props: FileViewerProps) {
             <button type="button" className="button" onClick={onClose}>
               <X size={16} /> Close file
             </button>
-            {props.inDiff ? (
+            {diffFile ? (
               <button
                 type="button"
                 className="button"
@@ -691,6 +700,9 @@ export function FileViewer(props: FileViewerProps) {
               >
                 <Diff size={16} /> Show changes
               </button>
+            ) : null}
+            {diffFile ? (
+              <ViewedToggle file={diffFile} viewedState={props.viewedState} />
             ) : null}
             {sha ? (
               <button
@@ -710,7 +722,7 @@ export function FileViewer(props: FileViewerProps) {
             <span className="viewer-subtitle">
               {sha
                 ? `At commit ${sha.slice(0, 7)}`
-                : props.inDiff
+                : diffFile
                   ? 'Changed in this diff'
                   : 'Not in this diff'}
               {file.total > 0 ? ` · ${file.total.toLocaleString()} lines` : ''}
