@@ -348,6 +348,21 @@ test('opens repo search with space s g and the filter with space s f', async ({
   await expect(page.locator('#file-filter')).toBeFocused();
 });
 
+test('shows no comment button in the search preview', async ({ page }) => {
+  await openApp(page);
+  await page.keyboard.press('Control+Shift+F');
+  await page
+    .getByRole('searchbox', { name: 'Search text in the repo' })
+    .fill('timeout');
+  const line = page.locator('.preview .ln-target');
+  await line.hover();
+  await expect(line).toContainText('timeoutMs');
+  await expect(page.locator('.preview .line-add')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await page.locator('.viewer .ln-target').hover();
+  await expect(page.locator('.viewer .line-add')).toHaveCount(1);
+});
+
 test('scrolls the page when space is pressed on its own', async ({ page }) => {
   await openApp(page);
   await focusPage(page);

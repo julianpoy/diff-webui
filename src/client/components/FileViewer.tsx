@@ -175,6 +175,7 @@ interface ViewerLineProps {
   commented: boolean;
   target: boolean;
   selectionEnd: boolean;
+  canComment: boolean;
 }
 
 const ViewerLine = memo(function ViewerLine({
@@ -186,6 +187,7 @@ const ViewerLine = memo(function ViewerLine({
   commented,
   target,
   selectionEnd,
+  canComment,
 }: ViewerLineProps) {
   const [hover, setHover] = useState(false);
   return (
@@ -200,7 +202,9 @@ const ViewerLine = memo(function ViewerLine({
         data-gutter=""
       >
         {number}
-        {selectionEnd || hover ? <AddButton selection={selectionEnd} /> : null}
+        {canComment && (selectionEnd || hover) ? (
+          <AddButton selection={selectionEnd} />
+        ) : null}
       </span>
       <span className="marker" aria-hidden="true">
         {' '}
@@ -620,6 +624,7 @@ export function FileViewer(props: FileViewerProps) {
                           selection &&
                           selection.end === number,
                         )}
+                        canComment
                       />
                       {threads || composerHere ? (
                         <div className="ln-thread" key={anchorKey}>
@@ -894,6 +899,7 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
                 commented={false}
                 target={number === line}
                 selectionEnd={false}
+                canComment={false}
               />
             );
           })}

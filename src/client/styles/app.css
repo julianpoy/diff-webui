@@ -3248,6 +3248,10 @@ mark.find-hit.find-current {
   overflow: auto;
 }
 
+.preview .gutter {
+  cursor: default;
+}
+
 .preview-empty {
   margin: auto;
   font-size: 13px;
