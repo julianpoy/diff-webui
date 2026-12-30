@@ -1992,6 +1992,15 @@ pre {
   background: var(--bg);
 }
 
+.comment-id {
+  flex: none;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
 .comment-body {
   margin: 0;
   white-space: pre-wrap;
@@ -2658,6 +2667,15 @@ kbd {
 
 .review-empty {
   padding: 12px 0;
+  font-size: 13px;
+}
+
+.review-numbering {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
   font-size: 13px;
 }
 

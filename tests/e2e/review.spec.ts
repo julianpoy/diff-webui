@@ -210,7 +210,7 @@ test('adds a comment on a range and exports the review', async ({ page }) => {
   await page.getByRole('button', { name: 'Markdown' }).click();
   const markdown = page.locator('.review-preview');
   await expect(markdown).toContainText('### `src/server.ts`');
-  await expect(markdown).toContainText('**Lines 12-14**');
+  await expect(markdown).toContainText('**C1: Lines 12-14**');
   await expect(markdown).toContainText('+      response.statusCode = 200;');
   await expect(markdown).toContainText('Drop the explicit status code.');
 });

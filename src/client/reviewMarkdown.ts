@@ -1,4 +1,8 @@
-import type { Review, ReviewComment } from '../shared/reviewState.ts';
+import {
+  commentId,
+  type Review,
+  type ReviewComment,
+} from '../shared/reviewState.ts';
 import { fenceFor, parseBody } from './suggestion.ts';
 
 export interface ReviewContext {
@@ -89,7 +93,7 @@ export function reviewToMarkdown(
       for (const comment of sorted) {
         const lang = context.languages.get(path) ?? null;
         const lines = [
-          `**${lineLabel(comment, context.outdated.has(comment.id))}**`,
+          `**${commentId(comment)}: ${lineLabel(comment, context.outdated.has(comment.id))}**`,
         ];
         if (comment.snippet.length > 0)
           lines.push(fence(comment.snippet, lang));

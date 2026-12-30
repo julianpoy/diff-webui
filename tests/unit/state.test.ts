@@ -7,12 +7,13 @@ import {
   emptyState,
   opsFromState,
   reviewStateSchema,
-  type ReviewComment,
+  type NewComment,
+  type ReviewState,
 } from '../../src/shared/reviewState.ts';
 import { StateStore, stateFileFor } from '../../src/server/state.ts';
 import { makeRepo } from '../fixtures/makeRepo.ts';
 
-function comment(id: string, body = 'Looks off'): ReviewComment {
+function comment(id: string, body = 'Looks off'): NewComment {
   return {
     id,
     path: 'src/app.ts',
@@ -23,7 +24,14 @@ function comment(id: string, body = 'Looks off'): ReviewComment {
     snippet: [{ marker: '+', text: 'const answer = 42;' }],
     createdAt: 1,
     rev: null,
+    number: null,
   };
+}
+
+function numbers(state: ReviewState, scope: string) {
+  return state.reviews[scope]?.comments.map(
+    (entry) => `${entry.id}:${entry.number}`,
+  );
 }
 
 function tempFile(): string {
@@ -56,7 +64,67 @@ describe('applyOp', () => {
       scope: 'repo|/a',
       id: 'one',
     });
-    expect(state.reviews).toEqual({});
+    expect(state.reviews).toEqual({
+      'repo|/a': { comments: [], summary: '', nextNumber: 2 },
+    });
+  });
+
+  it('never gives a comment number out twice', () => {
+    const scope = 's';
+    const add = (state: ReviewState, entry: NewComment) =>
+      applyOp(state, { type: 'addComment', scope, comment: entry });
+    let state = ['one', 'two', 'three'].reduce(
+      (current, id) => add(current, comment(id)),
+      emptyState,
+    );
+    expect(numbers(state, scope)).toEqual(['one:1', 'two:2', 'three:3']);
+    state = applyOp(state, { type: 'deleteComment', scope, id: 'three' });
+    state = add(state, comment('four'));
+    expect(numbers(state, scope)).toEqual(['one:1', 'two:2', 'four:4']);
+
+    const kept = state.reviews[scope]?.comments ?? [];
+    state = applyOp(state, { type: 'clearReview', scope });
+    state = add(state, comment('five'));
+    expect(numbers(state, scope)).toEqual(['five:5']);
+    state = kept.reduce(add, state);
+    expect(numbers(state, scope)).toEqual([
+      'five:5',
+      'one:1',
+      'two:2',
+      'four:4',
+    ]);
+    expect(state.reviews[scope]?.nextNumber).toBe(6);
+  });
+
+  it('starts numbering again only when no comment is left', () => {
+    const scope = 's';
+    const reset = (state: ReviewState) =>
+      applyOp(state, { type: 'setNextNumber', scope, next: 1 });
+    let state = ['one', 'two'].reduce(
+      (current, id) =>
+        applyOp(current, { type: 'addComment', scope, comment: comment(id) }),
+      emptyState,
+    );
+    expect(reset(state)).toBe(state);
+    state = applyOp(state, { type: 'clearReview', scope });
+    expect(state.reviews[scope]?.nextNumber).toBe(3);
+    expect(reset(state).reviews).toEqual({});
+  });
+
+  it('numbers comments saved before they had numbers', () => {
+    const old = ['one', 'two'].map((id) => {
+      const { number, ...rest } = comment(id);
+      expect(number).toBeNull();
+      return rest;
+    });
+    const state = reviewStateSchema.parse({
+      reviews: { s: { comments: old, summary: '' } },
+      viewed: {},
+      instructions: null,
+    });
+    expect(numbers(state, 's')).toEqual(['one:1', 'two:2']);
+    expect(state.reviews['s']?.nextNumber).toBe(3);
+    expect(reviewStateSchema.parse(state)).toEqual(state);
   });
 
   it('keeps scopes apart and leaves untouched scopes as they were', () => {
@@ -168,6 +236,8 @@ describe('applyOp', () => {
       },
     );
     expect(opsFromState(state).reduce(applyOp, emptyState)).toEqual(state);
+    const cleared = applyOp(state, { type: 'clearReview', scope: 'repo|/a' });
+    expect(opsFromState(cleared).reduce(applyOp, emptyState)).toEqual(cleared);
   });
 });
 

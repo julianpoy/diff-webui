@@ -3,6 +3,7 @@ import {
   applyOp,
   emptyReview,
   emptyViewed,
+  isEmptyReview,
   isEmptyState,
   opsFromState,
   reviewSchema,
@@ -20,6 +21,7 @@ import { api } from '../api.ts';
 import { createStore, readStorage, writeStorage } from './store.ts';
 
 export {
+  commentId,
   commentSideSchema,
   reviewCommentSchema,
   snippetLineSchema,
@@ -62,10 +64,7 @@ function readLegacy(): ReviewState {
     if (key === instructionsKey) continue;
     if (key.startsWith(reviewPrefix)) {
       const parsed = reviewSchema.safeParse(readStorage(key));
-      if (
-        parsed.success &&
-        (parsed.data.comments.length > 0 || parsed.data.summary)
-      )
+      if (parsed.success && !isEmptyReview(parsed.data))
         reviews[key.slice(reviewPrefix.length)] = parsed.data;
     } else {
       const parsed = viewedSchema.safeParse(readStorage(key));
@@ -250,13 +249,13 @@ export function saveViewedBlobs(
 
 export function addComment(
   scope: string,
-  comment: Omit<ReviewComment, 'id' | 'createdAt'>,
+  comment: Omit<ReviewComment, 'id' | 'createdAt' | 'number'>,
 ): string {
   const id = newId();
   dispatch({
     type: 'addComment',
     scope,
-    comment: { ...comment, id, createdAt: Date.now() },
+    comment: { ...comment, id, createdAt: Date.now(), number: null },
   });
   return id;
 }
@@ -275,6 +274,10 @@ export function setSummary(scope: string, summary: string) {
 
 export function clearReview(scope: string) {
   dispatch({ type: 'clearReview', scope });
+}
+
+export function resetNumbering(scope: string) {
+  dispatch({ type: 'setNextNumber', scope, next: 1 });
 }
 
 export function commentAnchor(side: CommentSide, line: number): string {

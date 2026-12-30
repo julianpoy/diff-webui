@@ -277,7 +277,7 @@ test('comments on a file outside the diff', async ({ page }) => {
   await page.getByRole('button', { name: 'Markdown' }).click();
   const markdown = page.locator('.review-preview');
   await expect(markdown).toContainText('### `src/utils/format.ts`');
-  await expect(markdown).toContainText('**Lines 2-3**');
+  await expect(markdown).toContainText('**C1: Lines 2-3**');
   await expect(markdown).toContainText('```diff ts');
   await expect(markdown).toContainText('return value.toFixed(digits);');
   await page.getByRole('button', { name: 'Comments', exact: true }).click();

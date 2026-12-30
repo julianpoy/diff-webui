@@ -332,6 +332,56 @@ test('clears the comments after copying and can undo it', async ({ page }) => {
   ).toBeVisible();
 });
 
+async function commentOnLine(
+  page: Page,
+  path: string,
+  line: number,
+  body: string,
+) {
+  const section = fileSection(page, path);
+  await section.locator(`.ln[data-line="${line}"] .gutter`).last().tap();
+  await commentOnSelection(page);
+  await page.locator('.composer textarea').fill(body);
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(
+    section.locator('.comment-card', { hasText: body }),
+  ).toBeVisible();
+}
+
+test('numbers comments and keeps counting after a clear', async ({ page }) => {
+  await openApp(page);
+  await commentOnLine(page, 'src/server.ts', 12, 'First note.');
+  await commentOnLine(page, 'app/models.py', 45, 'Second note.');
+  await expect(
+    fileSection(page, 'app/models.py').locator('.comment-id'),
+  ).toHaveText('C2');
+  await page.getByRole('button', { name: /^Review/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Review' });
+  await expect(dialog.locator('.comment-id')).toHaveText(['C1', 'C2']);
+  await dialog.getByRole('button', { name: 'Markdown' }).click();
+  await expect(dialog.locator('.review-preview')).toContainText(
+    '**C2: Line 45**',
+  );
+  await dialog.getByRole('button', { name: 'Comments', exact: true }).click();
+  const reset = dialog.getByRole('button', { name: 'Reset numbering to C1' });
+  await expect(reset).toHaveCount(0);
+  page.once('dialog', (prompt) => void prompt.accept());
+  await dialog.getByRole('button', { name: 'Clear' }).click();
+  await expect(dialog).toContainText('The next comment is C3.');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+
+  await commentOnLine(page, 'src/server.ts', 12, 'Third note.');
+  const id = fileSection(page, 'src/server.ts').locator('.comment-id');
+  await expect(id).toHaveText('C3');
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await reset.click();
+  await expect(reset).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await commentOnLine(page, 'src/server.ts', 12, 'Fresh start.');
+  await expect(id).toHaveText('C1');
+});
+
 test('steps between files with the floating buttons', async ({ page }) => {
   await openApp(page);
   const offset = Math.round(await headerOffset(page));

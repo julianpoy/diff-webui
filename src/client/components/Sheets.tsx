@@ -16,6 +16,8 @@ import {
 } from '../reviewInstructions.ts';
 import {
   clearReview,
+  commentId,
+  resetNumbering,
   restoreReview,
   setInstructions,
   setSummary,
@@ -453,9 +455,23 @@ export function ReviewSheet({
       {preview ? (
         <pre className="review-preview">{markdown}</pre>
       ) : grouped.length === 0 ? (
-        <p className="muted review-empty">
-          No comments yet. Tap a line number in the diff to comment on it.
-        </p>
+        <>
+          <p className="muted review-empty">
+            No comments yet. Tap a line number in the diff to comment on it.
+          </p>
+          {review.nextNumber > 1 ? (
+            <p className="muted review-numbering">
+              The next comment is C{review.nextNumber}.
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => resetNumbering(scope)}
+              >
+                Reset numbering to C1
+              </button>
+            </p>
+          ) : null}
+        </>
       ) : (
         <div className="review-groups">
           {grouped.map(([path, comments]) => (
@@ -476,6 +492,7 @@ export function ReviewSheet({
                       className="review-item"
                       onClick={() => onJump(comment)}
                     >
+                      <span className="comment-id">{commentId(comment)}</span>
                       <span className="review-line">
                         {comment.side === 'file'
                           ? 'File'
