@@ -8,7 +8,14 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { DiffFile } from '../../shared/schema.ts';
 import { matcher } from '../../shared/search.ts';
 import { updateSettings, useSettings } from '../state/settings.ts';
@@ -16,11 +23,17 @@ import { FileBadges } from './FileBadges.tsx';
 import type { ViewedState } from './FileDiff.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 
+export interface RevealRequest {
+  path: string;
+  nonce: number;
+}
+
 interface FileListProps {
   files: DiffFile[];
   viewed: Map<string, ViewedState>;
   commentCounts: Map<string, number>;
   currentPath: string | null;
+  reveal: RevealRequest | null;
   onSelect: (path: string) => void;
   repoPaths: string[] | null;
   onNeedPaths: () => void;
@@ -181,6 +194,7 @@ function FileRow({
         style={{ paddingLeft: `${12 + depth * 14}px` }}
         onClick={() => props.onSelect(file.path)}
         aria-current={active ? 'true' : undefined}
+        data-path={file.path}
         title={file.path}
       >
         <StatusIcon status={file.status} />
@@ -201,13 +215,16 @@ function FileRow({
 function TreeView({
   nodes,
   depth,
+  closed,
+  onToggle,
   props,
 }: {
   nodes: TreeNode[];
   depth: number;
+  closed: ReadonlySet<string>;
+  onToggle: (path: string) => void;
   props: FileListProps;
 }) {
-  const [closed, setClosed] = useState<Set<string>>(() => new Set());
   return (
     <ul className="file-tree" role={depth === 0 ? 'tree' : 'group'}>
       {nodes.map((node) => {
@@ -231,14 +248,7 @@ function TreeView({
               className="folder-row"
               style={{ paddingLeft: `${8 + depth * 14}px` }}
               aria-expanded={!isClosed}
-              onClick={() =>
-                setClosed((previous) => {
-                  const next = new Set(previous);
-                  if (next.has(node.path)) next.delete(node.path);
-                  else next.add(node.path);
-                  return next;
-                })
-              }
+              onClick={() => onToggle(node.path)}
             >
               {isClosed ? (
                 <ChevronRight size={14} />
@@ -249,13 +259,31 @@ function TreeView({
               <span className="folder-name">{node.name}</span>
             </button>
             {isClosed ? null : (
-              <TreeView nodes={node.children} depth={depth + 1} props={props} />
+              <TreeView
+                nodes={node.children}
+                depth={depth + 1}
+                closed={closed}
+                onToggle={onToggle}
+                props={props}
+              />
             )}
           </li>
         );
       })}
     </ul>
   );
+}
+
+function showRow(row: HTMLElement, list: HTMLElement) {
+  const scroller = row.closest('.drawer-scroll');
+  if (!scroller) return;
+  const box = row.getBoundingClientRect();
+  const filter = list.querySelector('.filter-bar');
+  const top = filter?.getBoundingClientRect().bottom ?? 0;
+  const bottom = scroller.getBoundingClientRect().bottom;
+  if (box.top < top) scroller.scrollTop += box.top - top - box.height;
+  else if (box.bottom > bottom)
+    scroller.scrollTop += box.bottom - bottom + box.height;
 }
 
 export function FileList(props: FileListProps) {
@@ -280,8 +308,56 @@ export function FileList(props: FileListProps) {
   const tree = useMemo(() => buildTree(filtered), [filtered]);
   const showTree = settings.fileList === 'tree' && !query;
 
+  const { files, currentPath, reveal } = props;
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const listRef = useRef<HTMLDivElement>(null);
+  const pending = useRef<{ path: string; focus: boolean } | null>(null);
+
+  const toggleFolder = (path: string) =>
+    setClosed((previous) => {
+      const next = new Set(previous);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+
+  const openTo = useCallback((path: string, focus: boolean) => {
+    pending.current = { path, focus };
+    setClosed((previous) => {
+      const next = [...previous].filter(
+        (folder) => !path.startsWith(`${folder}/`),
+      );
+      return next.length === previous.size ? previous : new Set(next);
+    });
+  }, []);
+
+  const listed =
+    currentPath !== null && files.some((file) => file.path === currentPath);
+  useLayoutEffect(() => {
+    if (listed && currentPath !== null) openTo(currentPath, false);
+  }, [listed, currentPath, openTo]);
+
+  useLayoutEffect(() => {
+    if (!reveal) return;
+    setFilter('');
+    openTo(reveal.path, true);
+  }, [reveal, openTo]);
+
+  useLayoutEffect(() => {
+    const target = pending.current;
+    const list = listRef.current;
+    if (!target || !list) return;
+    const row = list.querySelector<HTMLElement>(
+      `.file-row[data-path="${CSS.escape(target.path)}"]`,
+    );
+    if (!row) return;
+    pending.current = null;
+    showRow(row, list);
+    if (target.focus) row.focus({ preventScroll: true });
+  });
+
   return (
-    <div className="file-list">
+    <div className="file-list" ref={listRef}>
       <div className="section-header">
         <h3>
           Files <span className="count">{props.files.length}</span>
@@ -349,7 +425,13 @@ export function FileList(props: FileListProps) {
             : 'No changed files match.'}
         </p>
       ) : showTree ? (
-        <TreeView nodes={tree} depth={0} props={props} />
+        <TreeView
+          nodes={tree}
+          depth={0}
+          closed={closed}
+          onToggle={toggleFolder}
+          props={props}
+        />
       ) : (
         <ul className="file-tree flat">
           {filtered.map((file) => {

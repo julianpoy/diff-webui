@@ -9,6 +9,7 @@ import {
   FilePlus,
   FileText,
   FoldVertical,
+  ListTree,
   MessageSquarePlus,
   Minus,
   Plus,
@@ -459,6 +460,12 @@ export const FileDiff = memo(function FileDiff({
     });
   }
   items.push(
+    {
+      key: 'show-in-list',
+      label: 'Show in file list',
+      icon: <ListTree size={16} />,
+      onSelect: () => actions.showInList(file.path),
+    },
     {
       key: 'copy-path',
       label: 'Copy path',

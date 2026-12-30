@@ -189,6 +189,15 @@ test('shows the whole file and goes back to the changes', async ({ page }) => {
   expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
 });
 
+test('opens the drawer at a file from its menu', async ({ page }) => {
+  await openApp(page);
+  await fileMenu(page, 'src/windows.txt', 'Show in file list');
+  await expect(page.locator('.drawer.open')).toBeVisible();
+  const row = page.locator('.drawer .file-row', { hasText: 'windows.txt' });
+  await expect(row).toBeInViewport({ ratio: 1 });
+  await expect(row).toBeFocused();
+});
+
 test('opens the staged version without comments', async ({ page }) => {
   await openApp(page, '?layers=unstaged');
   await fileMenu(page, 'src/server.ts', 'View previous version');

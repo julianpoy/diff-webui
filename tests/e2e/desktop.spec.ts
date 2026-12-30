@@ -713,3 +713,42 @@ test('shows changed lines of a file whose diff is not loaded', async ({
     'Generated file',
   );
 });
+
+test('reveals the current file in the file list', async ({ page }) => {
+  await openApp(page);
+  const list = page.locator('.drawer');
+  const active = list.locator('.file-row.active');
+  const folder = list.getByRole('button', { name: 'src', exact: true });
+  await folder.click();
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await page.evaluate(() =>
+    window.scrollTo({ top: document.documentElement.scrollHeight }),
+  );
+  await expect(active).toContainText('timers.ts');
+  await expect(active).toBeInViewport({ ratio: 1 });
+  await expect(folder).toHaveAttribute('aria-expanded', 'true');
+
+  await folder.click();
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await expect(active).toHaveCount(0);
+
+  await searchAndOpen(page, 'function_70');
+  await expect(active).toContainText('models.py');
+  await expect(active).toBeInViewport({ ratio: 1 });
+  await searchAndOpen(page, 'toFixed');
+  await expect(active).toHaveCount(0);
+});
+
+test('shows a file in the file list from its menu', async ({ page }) => {
+  await openApp(page);
+  const row = page.locator('.drawer .file-row', { hasText: 'windows.txt' });
+  await expect(row).not.toBeInViewport();
+  await page.locator('#file-filter').fill('README');
+  await page
+    .getByRole('button', { name: 'More actions for src/windows.txt' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Show in file list' }).click();
+  await expect(page.locator('#file-filter')).toHaveValue('');
+  await expect(row).toBeInViewport({ ratio: 1 });
+  await expect(row).toBeFocused();
+});

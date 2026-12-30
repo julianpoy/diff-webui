@@ -50,7 +50,7 @@ import { matcher } from '../shared/search.ts';
 import { api, ApiError, type ViewParams } from './api.ts';
 import { CompareControls } from './components/CompareControls.tsx';
 import { FileDiff, type ViewedState } from './components/FileDiff.tsx';
-import { FileList } from './components/FileList.tsx';
+import { FileList, type RevealRequest } from './components/FileList.tsx';
 import {
   FileViewer,
   type ViewerFindRequest,
@@ -1304,6 +1304,12 @@ export function App() {
     [openViewer],
   );
 
+  const [reveal, setReveal] = useState<RevealRequest | null>(null);
+  const showInList = useCallback((path: string) => {
+    setDrawerOpen(true);
+    setReveal({ path, nonce: Date.now() });
+  }, []);
+
   const oldRev = diff?.oldRev ?? null;
   const viewPrevious = useCallback(
     (file: DiffFile) => {
@@ -1337,6 +1343,7 @@ export function App() {
       oldRev,
       viewFile,
       viewPrevious,
+      showInList,
       showSinceViewed,
       toggleCollapsed,
       stageFile,
@@ -1364,6 +1371,7 @@ export function App() {
       oldRev,
       viewFile,
       viewPrevious,
+      showInList,
       showSinceViewed,
       toggleCollapsed,
       stageFile,
@@ -2527,7 +2535,10 @@ export function App() {
                   files={files}
                   viewed={viewedStates}
                   commentCounts={commentCounts}
-                  currentPath={currentPath}
+                  currentPath={
+                    viewer ? (viewer.rev?.from ?? viewer.path) : currentPath
+                  }
+                  reveal={reveal}
                   onSelect={selectFromList}
                   repoPaths={
                     repoPaths?.key === pathsKey ? repoPaths.paths : null
