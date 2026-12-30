@@ -141,6 +141,33 @@ test('switches worktrees from the dropdown', async ({ page }) => {
   await expect(page).toHaveURL(/demo-app-feature/);
 });
 
+test('filters worktrees and opens the first match with enter', async ({
+  page,
+}) => {
+  await openApp(page);
+  await openDrawer(page);
+  const picker = page.getByRole('button', { name: 'Select worktree' });
+  await picker.click();
+  const options = page.getByRole('option');
+  await expect(options).toHaveCount(2);
+  const feature = options.filter({ hasText: 'feat/timers' });
+  await expect(feature).toContainText('17 changed');
+  await expect(feature).toContainText('3 unmerged');
+  await expect(options.filter({ hasText: 'fix/typo' })).not.toContainText(
+    'unmerged',
+  );
+  const filter = page.getByRole('searchbox', { name: 'Filter worktrees' });
+  await filter.fill('nope');
+  await expect(options).toHaveCount(0);
+  await expect(page.locator('.worktree-list')).toContainText(
+    'No worktrees match.',
+  );
+  await filter.fill('typo');
+  await expect(options).toHaveCount(1);
+  await filter.press('Enter');
+  await expect(page.locator('.topbar-branch')).toHaveText('fix/typo');
+});
+
 test('selects lines with taps before commenting', async ({ page }) => {
   await openApp(page);
   const section = fileSection(page, 'src/server.ts');

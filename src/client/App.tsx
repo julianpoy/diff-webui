@@ -2537,6 +2537,7 @@ export function App() {
                   worktrees={meta.worktrees}
                   current={view.worktree}
                   onSelect={selectWorktree}
+                  autoFocus={isWide}
                 />
               ) : null}
               <div className="drawer-section">

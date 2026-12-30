@@ -751,14 +751,26 @@ pre {
   left: 12px;
   z-index: 5;
   max-height: min(60vh, 420px);
-  margin: 0;
-  padding: 4px;
+  padding: 0 4px 4px;
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-overlay);
   box-shadow: var(--shadow-lg);
+}
+
+.worktree-list ul {
+  margin: 0;
+  padding: 0;
   list-style: none;
+}
+
+.worktree-filter {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 4px 0;
+  background: var(--bg-overlay);
 }
 
 .worktree-option {
@@ -785,6 +797,11 @@ pre {
   background: var(--accent-subtle);
 }
 
+.worktree-option.target {
+  box-shadow: inset 3px 0 0 var(--accent);
+  scroll-margin-top: 48px;
+}
+
 .worktree-option:disabled {
   opacity: 0.5;
   cursor: not-allowed;
@@ -797,6 +814,14 @@ pre {
   color: var(--accent);
 }
 
+.worktree-badges {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
 .worktree-badge {
   flex: none;
   padding: 1px 8px;
@@ -805,6 +830,11 @@ pre {
   color: var(--fg-muted);
   font-size: 11px;
   font-weight: 500;
+}
+
+.worktree-badge.unmerged {
+  background: color-mix(in srgb, var(--done) 16%, transparent);
+  color: var(--done);
 }
 
 .worktree-badge.dirty {

@@ -189,6 +189,8 @@ export const worktreeSchema = z.object({
   missing: z.boolean(),
   isMain: z.boolean(),
   changes: z.number().nullable(),
+  unmerged: z.number().nullable(),
+  committedAt: z.number().nullable(),
 });
 export type Worktree = z.infer<typeof worktreeSchema>;
 
