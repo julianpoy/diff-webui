@@ -584,3 +584,21 @@ test('finds a file by name from the menu', async ({ page }) => {
   await expect(page.locator('.viewer')).toHaveCount(0);
   await expect(page.locator('.search-overlay')).toHaveCount(0);
 });
+
+test('shows matching file names in repo search', async ({ page }) => {
+  await openApp(page);
+  await moreMenu(page, 'Search repo');
+  await page
+    .getByRole('searchbox', { name: 'Search text in the repo' })
+    .fill('timers');
+  const status = page.locator('.search-status');
+  await expect(status).toContainText('2 file names · 1 result in 1 file');
+  const names = page.locator('.file-result');
+  await expect(names).toHaveCount(2);
+  await expect(names.first()).toContainText('timers.ts');
+  await expect(names.first().locator('mark')).toHaveText('timers');
+  await expect(page.locator('.result-row')).toHaveCount(3);
+  await names.filter({ hasText: 'timers.md' }).tap();
+  await expect(page.locator('.viewer-path')).toHaveText('docs/timers.md');
+  await expect(page.locator('.viewer .ln-target')).toHaveCount(0);
+});

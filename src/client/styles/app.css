@@ -3196,6 +3196,15 @@ mark.find-hit.find-current {
   font-size: 12px;
 }
 
+.result-group {
+  justify-content: space-between;
+  font-weight: 600;
+}
+
+.result-group .muted {
+  font-weight: 400;
+}
+
 .result-path {
   display: flex;
   flex: 1;

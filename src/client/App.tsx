@@ -1712,18 +1712,6 @@ export function App() {
     [isWide, loadFile, naturallyCollapsed, scrollToPathSoon],
   );
 
-  const openRepoSearch = useCallback(
-    (query: string) => {
-      if (historyLayer() !== 'search')
-        pushEntry('search', window.location.href);
-      flushSync(() => {
-        if (!isWide) setDrawerOpen(false);
-        setSearchOpen({ query });
-      });
-    },
-    [isWide],
-  );
-
   const closeRepoSearch = useCallback(() => {
     if (historyLayer() === 'search') window.history.back();
     else setSearchOpen(null);
@@ -1799,6 +1787,19 @@ export function App() {
       setTreeOpen(true);
     });
   }, [loadPaths, pathsLoaded, isWide]);
+
+  const openRepoSearch = useCallback(
+    (query: string) => {
+      if (!pathsLoaded) loadPaths();
+      if (historyLayer() !== 'search')
+        pushEntry('search', window.location.href);
+      flushSync(() => {
+        if (!isWide) setDrawerOpen(false);
+        setSearchOpen({ query });
+      });
+    },
+    [isWide, loadPaths, pathsLoaded],
+  );
 
   const openFinder = useCallback(() => {
     if (!pathsLoaded) loadPaths();
@@ -2674,6 +2675,8 @@ export function App() {
           {searchOpen ? (
             <RepoSearch
               view={diffView ?? view}
+              paths={pathsLoaded ? repoPaths.paths : null}
+              changed={presentPaths}
               initialQuery={searchOpen.query}
               isWide={isWide}
               info={pathInfo}

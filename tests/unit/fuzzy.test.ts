@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findFiles, fuzzyMatch } from '../../src/client/fuzzy.ts';
+import { findFiles, fuzzyMatch, matchPaths } from '../../src/client/fuzzy.ts';
 
 const paths = [
   'src/client/components/FileList.tsx',
@@ -34,6 +34,21 @@ describe('fuzzyMatch', () => {
     expect(fuzzyMatch('src/FileList.tsx', 'filelist')).not.toBeNull();
     expect(fuzzyMatch('src/FileList.tsx', 'FL')).not.toBeNull();
     expect(fuzzyMatch('src/filelist.tsx', 'FL')).toBeNull();
+  });
+});
+
+describe('matchPaths', () => {
+  it('matches exact text and puts name matches before folder matches', () => {
+    const found = matchPaths(paths, new Set(), 'client').map(
+      (file) => file.path,
+    );
+    expect(found).toHaveLength(4);
+    expect(matchPaths(paths, new Set(), 'fv')).toEqual([]);
+    expect(
+      matchPaths(['search/a.ts', 'src/search.ts'], new Set(), 'search').map(
+        (file) => file.path,
+      ),
+    ).toEqual(['src/search.ts', 'search/a.ts']);
   });
 });
 

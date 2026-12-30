@@ -1,4 +1,4 @@
-import { caseSensitive, type Range } from '../shared/search.ts';
+import { caseSensitive, matcher, type Range } from '../shared/search.ts';
 
 export interface FuzzyMatch {
   score: number;
@@ -132,6 +132,24 @@ export interface FoundFile {
 }
 
 const changedBonus = 8;
+
+export function matchPaths(
+  paths: Iterable<string>,
+  changed: ReadonlySet<string>,
+  query: string,
+): FoundFile[] {
+  const find = matcher(query);
+  if (!find) return [];
+  return [...new Set([...changed, ...paths])]
+    .flatMap((path) => {
+      const ranges = find.ranges(path);
+      const last = ranges.at(-1);
+      if (!last) return [];
+      return [{ path, ranges, named: last[1] > path.lastIndexOf('/') + 1 }];
+    })
+    .sort((a, b) => Number(b.named) - Number(a.named))
+    .map(({ path, ranges }) => ({ path, ranges }));
+}
 
 export function findFiles(
   paths: Iterable<string>,

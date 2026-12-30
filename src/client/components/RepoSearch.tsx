@@ -2,19 +2,25 @@ import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { GrepMatch } from '../../shared/schema.ts';
 import { matcher } from '../../shared/search.ts';
 import { api, ApiError, type ViewParams } from '../api.ts';
+import { matchPaths } from '../fuzzy.ts';
 import { FileBadges, type PathInfo } from './FileBadges.tsx';
+import { FileResult } from './FileFinder.tsx';
 import { FilePreview } from './FileViewer.tsx';
 import { Marked, SearchPanel, splitPath } from './SearchPanel.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 
 interface RepoSearchProps {
   view: ViewParams;
+  paths: string[] | null;
+  changed: ReadonlySet<string>;
   initialQuery: string;
   isWide: boolean;
   info: (path: string) => PathInfo;
-  onOpen: (path: string, line: number) => void;
+  onOpen: (path: string, line: number | null) => void;
   onClose: () => void;
 }
+
+const fileLimit = 8;
 
 interface Result {
   query: string;
@@ -50,7 +56,7 @@ function ResultHeader({
 }
 
 export function RepoSearch(props: RepoSearchProps) {
-  const { view, onOpen, onClose } = props;
+  const { view, paths, changed, onOpen, onClose } = props;
   const [query, setQuery] = useState(props.initialQuery);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -94,16 +100,38 @@ export function RepoSearch(props: RepoSearchProps) {
     () => new Set(matches.map((match) => match.path)).size,
     [matches],
   );
-  const active = matches[Math.min(selected, matches.length - 1)] ?? null;
+  const named = useMemo(
+    () => (shown ? matchPaths(paths ?? [], changed, shown.query) : []),
+    [shown, paths, changed],
+  );
+  const files = named.slice(0, fileLimit);
+  const count = files.length + matches.length;
+  const index = Math.min(selected, count - 1);
+  const match = matches[index - files.length];
+  const active = files[index]
+    ? { path: files[index].path, line: null }
+    : match
+      ? { path: match.path, line: match.line }
+      : null;
   const pending = Boolean(query) && result?.query !== query;
 
   let status: string;
-  if (!query) status = 'Type to search every file in the repo.';
+  if (!query) status = 'Type to search text and file names in the repo.';
   else if (error) status = error;
   else if (!shown) status = 'Searching…';
-  else if (matches.length === 0) status = 'No results';
-  else
-    status = `${matches.length.toLocaleString()}${shown.truncated ? '+' : ''} ${matches.length === 1 ? 'result' : 'results'} in ${fileCount.toLocaleString()} ${fileCount === 1 ? 'file' : 'files'}${shown.truncated ? ` (showing the first ${matches.length.toLocaleString()})` : ''}`;
+  else if (count === 0) status = 'No results';
+  else {
+    const parts: string[] = [];
+    if (named.length > 0)
+      parts.push(
+        `${named.length.toLocaleString()} file ${named.length === 1 ? 'name' : 'names'}`,
+      );
+    if (matches.length > 0)
+      parts.push(
+        `${matches.length.toLocaleString()}${shown.truncated ? '+' : ''} ${matches.length === 1 ? 'result' : 'results'} in ${fileCount.toLocaleString()} ${fileCount === 1 ? 'file' : 'files'}${shown.truncated ? ` (showing the first ${matches.length.toLocaleString()})` : ''}`,
+      );
+    status = parts.join(' · ');
+  }
 
   let previous = '';
   return (
@@ -115,8 +143,8 @@ export function RepoSearch(props: RepoSearchProps) {
       pending={pending}
       status={status}
       results={shown?.query ?? ''}
-      count={matches.length}
-      selected={Math.min(selected, matches.length - 1)}
+      count={count}
+      selected={index}
       onSelected={setSelected}
       onEnter={() => {
         if (active) onOpen(active.path, active.line);
@@ -127,7 +155,8 @@ export function RepoSearch(props: RepoSearchProps) {
         active && shown ? (
           <>
             <div className="preview-title" title={active.path}>
-              {active.path}:{active.line}
+              {active.path}
+              {active.line === null ? '' : `:${active.line}`}
             </div>
             <FilePreview
               view={view}
@@ -139,22 +168,45 @@ export function RepoSearch(props: RepoSearchProps) {
         ) : null
       }
     >
-      {matches.map((match, index) => {
+      {files.length > 0 ? (
+        <div className="result-file result-group">
+          File names
+          {named.length > files.length ? (
+            <span className="muted">
+              First {files.length} of {named.length.toLocaleString()}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+      {files.map((found, fileIndex) => (
+        <FileResult
+          key={found.path}
+          found={found}
+          selected={fileIndex === index}
+          info={props.info}
+          onOpen={() => onOpen(found.path, null)}
+          onHover={() => {
+            if (props.isWide && fileIndex !== index) setSelected(fileIndex);
+          }}
+        />
+      ))}
+      {matches.map((match, matchIndex) => {
+        const row = files.length + matchIndex;
         const header = match.path !== previous;
         previous = match.path;
         return (
-          <Fragment key={`${match.path}:${match.line}:${index}`}>
+          <Fragment key={`${match.path}:${match.line}:${matchIndex}`}>
             {header ? (
               <ResultHeader path={match.path} info={props.info} />
             ) : null}
             <button
               type="button"
               role="option"
-              aria-selected={index === selected}
-              className={`result-row${index === selected ? ' selected' : ''}`}
+              aria-selected={row === index}
+              className={`result-row${row === index ? ' selected' : ''}`}
               onClick={() => onOpen(match.path, match.line)}
               onMouseMove={() => {
-                if (props.isWide && index !== selected) setSelected(index);
+                if (props.isWide && row !== index) setSelected(row);
               }}
             >
               <span className="result-line">{match.line}</span>
