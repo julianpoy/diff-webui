@@ -21,9 +21,14 @@ const renameComment: ReviewComment = {
   snippet: [{ marker: '+', text: 'const a = 1;' }],
   createdAt: 1,
   rev: null,
+  number: 4,
 };
 
-const review: Review = { summary: '', comments: [renameComment] };
+const review: Review = {
+  summary: '',
+  comments: [renameComment],
+  nextNumber: 5,
+};
 
 function markdown(instructions: string) {
   return reviewToMarkdown(review, {
@@ -49,9 +54,14 @@ describe('review instructions in the copied review', () => {
   it('keeps the default free of tool specific names', () => {
     expect(defaultInstructions).toContain('CLAUDE.md/AGENTS.md');
     expect(defaultInstructions).not.toMatch(/CLAUDE\.md(?!\/AGENTS\.md)/);
+  });
+
+  it('tells the agent to use the comment IDs', () => {
+    expect(defaultInstructions).toContain('Refer to comments by ID');
     expect(defaultInstructions).toContain(
-      'ignore their posted order and do not reference it',
+      '"C4, C7 (retry limits in upload and download): I suggest we..."',
     );
+    expect(markdown('')).toContain('**C4: Line 3**');
   });
 
   it('leaves the instructions out when they are empty', () => {
@@ -110,8 +120,10 @@ describe('suggested changes', () => {
             snippet: [{ marker: '+', text: 'const a = 1;' }],
             createdAt: 1,
             rev: null,
+            number: 1,
           },
         ],
+        nextNumber: 2,
       },
       {
         branch: 'feat/x',
@@ -140,7 +152,7 @@ describe('outdated comments in the copied review', () => {
       outdated: new Set(['one']),
     });
     expect(text).toContain(
-      '**Line 3, outdated: this code has changed since the comment was written, and the code below shows how it was**',
+      '**C4: Line 3, outdated: this code has changed since the comment was written, and the code below shows how it was**',
     );
     expect(text).toContain('+const a = 1;');
   });
@@ -152,6 +164,7 @@ describe('comments on an older version', () => {
       {
         summary: '',
         comments: [{ ...renameComment, rev: 'a'.repeat(40) }],
+        nextNumber: 5,
       },
       {
         branch: 'feat/x',
@@ -163,7 +176,7 @@ describe('comments on an older version', () => {
       },
     );
     expect(text).toContain(
-      `**Line 3 in the file as it was at commit ${'a'.repeat(12)}**`,
+      `**C4: Line 3 in the file as it was at commit ${'a'.repeat(12)}**`,
     );
   });
 });

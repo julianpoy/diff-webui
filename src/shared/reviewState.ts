@@ -9,7 +9,9 @@ export const snippetLineSchema = z.object({
 });
 export type SnippetLine = z.infer<typeof snippetLineSchema>;
 
-export const reviewCommentSchema = z.object({
+const commentNumberSchema = z.number().int().min(1);
+
+export const newCommentSchema = z.object({
   id: z.string().min(1).max(100),
   path: z.string().min(1).max(4096),
   side: commentSideSchema,
@@ -19,14 +21,44 @@ export const reviewCommentSchema = z.object({
   snippet: z.array(snippetLineSchema).max(2000),
   createdAt: z.number(),
   rev: z.string().max(64).nullable().default(null),
+  number: commentNumberSchema.nullable().default(null),
+});
+export type NewComment = z.infer<typeof newCommentSchema>;
+
+export const reviewCommentSchema = newCommentSchema.extend({
+  number: commentNumberSchema,
 });
 export type ReviewComment = z.infer<typeof reviewCommentSchema>;
 
-export const reviewSchema = z.object({
-  comments: z.array(reviewCommentSchema).catch([]),
-  summary: z.string().catch(''),
-});
+function numberAfter(comments: Array<{ number: number | null }>): number {
+  return comments.reduce(
+    (next, { number }) => Math.max(next, (number ?? 0) + 1),
+    1,
+  );
+}
+
+export const reviewSchema = z
+  .object({
+    comments: z.array(newCommentSchema).catch([]),
+    summary: z.string().catch(''),
+    nextNumber: commentNumberSchema.catch(1),
+  })
+  .transform(({ comments, summary, nextNumber }) => {
+    let next = Math.max(nextNumber, numberAfter(comments));
+    return {
+      comments: comments.map((comment): ReviewComment => ({
+        ...comment,
+        number: comment.number ?? next++,
+      })),
+      summary,
+      nextNumber: next,
+    };
+  });
 export type Review = z.infer<typeof reviewSchema>;
+
+export function commentId(comment: ReviewComment): string {
+  return `C${comment.number}`;
+}
 
 export const viewedMarkSchema = z.preprocess(
   (value) => (typeof value === 'string' ? { hash: value, blob: null } : value),
@@ -53,7 +85,7 @@ export const reviewOpSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('addComment'),
     scope: scopeSchema,
-    comment: reviewCommentSchema,
+    comment: newCommentSchema,
   }),
   z.object({
     type: z.literal('updateComment'),
@@ -72,6 +104,11 @@ export const reviewOpSchema = z.discriminatedUnion('type', [
     summary: z.string().max(100000),
   }),
   z.object({ type: z.literal('clearReview'), scope: scopeSchema }),
+  z.object({
+    type: z.literal('setNextNumber'),
+    scope: scopeSchema,
+    next: commentNumberSchema,
+  }),
   z.object({
     type: z.literal('setViewed'),
     scope: scopeSchema,
@@ -99,7 +136,18 @@ export const reviewOpSchema = z.discriminatedUnion('type', [
 ]);
 export type ReviewOp = z.infer<typeof reviewOpSchema>;
 
-export const emptyReview: Review = { comments: [], summary: '' };
+export const emptyReview: Review = {
+  comments: [],
+  summary: '',
+  nextNumber: 1,
+};
+
+export function isEmptyReview(review: Review): boolean {
+  return (
+    review.comments.length === 0 && !review.summary && review.nextNumber === 1
+  );
+}
+
 export const emptyViewed: Viewed = {};
 export const emptyState: ReviewState = {
   reviews: {},
@@ -124,7 +172,7 @@ function withReview(
   const next = change(current);
   if (next === current) return state;
   const reviews = { ...state.reviews };
-  if (next.comments.length === 0 && !next.summary) delete reviews[scope];
+  if (isEmptyReview(next)) delete reviews[scope];
   else reviews[scope] = next;
   return { ...state, reviews };
 }
@@ -145,11 +193,20 @@ function withViewed(
 export function applyOp(state: ReviewState, op: ReviewOp): ReviewState {
   switch (op.type) {
     case 'addComment':
-      return withReview(state, op.scope, (review) =>
-        review.comments.some((comment) => comment.id === op.comment.id)
-          ? review
-          : { ...review, comments: [...review.comments, op.comment] },
-      );
+      return withReview(state, op.scope, (review) => {
+        if (review.comments.some((comment) => comment.id === op.comment.id))
+          return review;
+        const wanted = op.comment.number;
+        const free =
+          wanted !== null &&
+          !review.comments.some((comment) => comment.number === wanted);
+        const number = free ? wanted : review.nextNumber;
+        return {
+          ...review,
+          comments: [...review.comments, { ...op.comment, number }],
+          nextNumber: Math.max(review.nextNumber, number + 1),
+        };
+      });
     case 'updateComment':
       return withReview(state, op.scope, (review) =>
         review.comments.some((comment) => comment.id === op.id)
@@ -180,8 +237,17 @@ export function applyOp(state: ReviewState, op: ReviewOp): ReviewState {
       );
     case 'clearReview':
       return withReview(state, op.scope, (review) =>
-        review.comments.length === 0 && !review.summary ? review : emptyReview,
+        review.comments.length === 0 && !review.summary
+          ? review
+          : { ...emptyReview, nextNumber: review.nextNumber },
       );
+    case 'setNextNumber':
+      return withReview(state, op.scope, (review) => {
+        const nextNumber = Math.max(op.next, numberAfter(review.comments));
+        return nextNumber === review.nextNumber
+          ? review
+          : { ...review, nextNumber };
+      });
     case 'setInstructions':
       return state.instructions === op.instructions
         ? state
@@ -227,6 +293,7 @@ export function opsFromState(state: ReviewState): ReviewOp[] {
       ops.push({ type: 'addComment', scope, comment });
     if (review.summary)
       ops.push({ type: 'setSummary', scope, summary: review.summary });
+    ops.push({ type: 'setNextNumber', scope, next: review.nextNumber });
   }
   for (const [scope, viewed] of Object.entries(state.viewed)) {
     const entries = Object.entries(viewed);

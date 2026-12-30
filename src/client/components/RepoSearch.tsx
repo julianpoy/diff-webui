@@ -1,59 +1,31 @@
-import { Search, X } from 'lucide-react';
-import {
-  Fragment,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type ReactNode,
-} from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import type { GrepMatch } from '../../shared/schema.ts';
-import { matcher, type Matcher } from '../../shared/search.ts';
+import { matcher } from '../../shared/search.ts';
 import { api, ApiError, type ViewParams } from '../api.ts';
+import { matchPaths } from '../fuzzy.ts';
 import { FileBadges, type PathInfo } from './FileBadges.tsx';
+import { FileResult } from './FileFinder.tsx';
 import { FilePreview } from './FileViewer.tsx';
+import { Marked, SearchPanel, splitPath } from './SearchPanel.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 
 interface RepoSearchProps {
   view: ViewParams;
+  paths: string[] | null;
+  changed: ReadonlySet<string>;
   initialQuery: string;
   isWide: boolean;
   info: (path: string) => PathInfo;
-  onOpen: (path: string, line: number) => void;
+  onOpen: (path: string, line: number | null) => void;
   onClose: () => void;
 }
+
+const fileLimit = 8;
 
 interface Result {
   query: string;
   matches: GrepMatch[];
   truncated: boolean;
-}
-
-function marked(text: string, find: Matcher | null): ReactNode {
-  const ranges = find ? find.ranges(text) : [];
-  if (ranges.length === 0) return text;
-  const out: ReactNode[] = [];
-  let position = 0;
-  for (const [start, end] of ranges) {
-    if (start > position) out.push(text.slice(position, start));
-    out.push(
-      <mark key={start} className="find-hit">
-        {text.slice(start, end)}
-      </mark>,
-    );
-    position = end;
-  }
-  if (position < text.length) out.push(text.slice(position));
-  return out;
-}
-
-function splitPath(path: string): [string, string] {
-  const slash = path.lastIndexOf('/');
-  return slash === -1
-    ? ['', path]
-    : [path.slice(0, slash + 1), path.slice(slash + 1)];
 }
 
 function ResultHeader({
@@ -84,20 +56,13 @@ function ResultHeader({
 }
 
 export function RepoSearch(props: RepoSearchProps) {
-  const { view, onOpen, onClose } = props;
+  const { view, paths, changed, onOpen, onClose } = props;
   const [query, setQuery] = useState(props.initialQuery);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState(0);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef(view);
   viewRef.current = view;
-
-  useLayoutEffect(() => {
-    inputRef.current?.focus();
-    inputRef.current?.select();
-  }, []);
 
   useEffect(() => {
     if (!query) {
@@ -135,151 +100,128 @@ export function RepoSearch(props: RepoSearchProps) {
     () => new Set(matches.map((match) => match.path)).size,
     [matches],
   );
-  const active = matches[Math.min(selected, matches.length - 1)] ?? null;
+  const named = useMemo(
+    () => (shown ? matchPaths(paths ?? [], changed, shown.query) : []),
+    [shown, paths, changed],
+  );
+  const files = named.slice(0, fileLimit);
+  const count = files.length + matches.length;
+  const index = Math.min(selected, count - 1);
+  const match = matches[index - files.length];
+  const active = files[index]
+    ? { path: files[index].path, line: null }
+    : match
+      ? { path: match.path, line: match.line }
+      : null;
   const pending = Boolean(query) && result?.query !== query;
 
-  useEffect(() => {
-    const row = listRef.current?.querySelector('.result-row.selected');
-    row?.scrollIntoView({ block: 'nearest' });
-  }, [selected, matches]);
-
-  const move = (delta: number) => {
-    if (matches.length === 0) return;
-    setSelected((current) =>
-      Math.max(0, Math.min(matches.length - 1, current + delta)),
-    );
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    const key = event.key.toLowerCase();
-    const ctrl = event.ctrlKey && !event.metaKey && !event.altKey;
-    if (event.key === 'ArrowDown' || (ctrl && (key === 'n' || key === 'j')))
-      move(1);
-    else if (event.key === 'ArrowUp' || (ctrl && (key === 'p' || key === 'k')))
-      move(-1);
-    else if (event.key === 'PageDown') move(10);
-    else if (event.key === 'PageUp') move(-10);
-    else if (event.key === 'Enter') {
-      if (active) onOpen(active.path, active.line);
-    } else if (event.key === 'Escape') onClose();
-    else return;
-    event.preventDefault();
-    event.stopPropagation();
-  };
-
   let status: string;
-  if (!query) status = 'Type to search every file in the repo.';
+  if (!query) status = 'Type to search text and file names in the repo.';
   else if (error) status = error;
   else if (!shown) status = 'Searching…';
-  else if (matches.length === 0) status = 'No results';
-  else
-    status = `${matches.length.toLocaleString()}${shown.truncated ? '+' : ''} ${matches.length === 1 ? 'result' : 'results'} in ${fileCount.toLocaleString()} ${fileCount === 1 ? 'file' : 'files'}${shown.truncated ? ` (showing the first ${matches.length.toLocaleString()})` : ''}`;
+  else if (count === 0) status = 'No results';
+  else {
+    const parts: string[] = [];
+    if (named.length > 0)
+      parts.push(
+        `${named.length.toLocaleString()} file ${named.length === 1 ? 'name' : 'names'}`,
+      );
+    if (matches.length > 0)
+      parts.push(
+        `${matches.length.toLocaleString()}${shown.truncated ? '+' : ''} ${matches.length === 1 ? 'result' : 'results'} in ${fileCount.toLocaleString()} ${fileCount === 1 ? 'file' : 'files'}${shown.truncated ? ` (showing the first ${matches.length.toLocaleString()})` : ''}`,
+      );
+    status = parts.join(' · ');
+  }
 
   let previous = '';
   return (
-    <div
-      className={`search-overlay${props.isWide ? ' wide' : ''}`}
-      onMouseDown={(event) => {
-        if (event.target === event.currentTarget) onClose();
+    <SearchPanel
+      label="Search repo"
+      placeholder="Search text in the repo"
+      query={query}
+      onQuery={setQuery}
+      pending={pending}
+      status={status}
+      results={shown?.query ?? ''}
+      count={count}
+      selected={index}
+      onSelected={setSelected}
+      onEnter={() => {
+        if (active) onOpen(active.path, active.line);
       }}
-    >
-      <div
-        className="search-panel"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Search repo"
-      >
-        <div className="search-input">
-          <Search size={17} aria-hidden="true" />
-          <input
-            ref={inputRef}
-            type="search"
-            value={query}
-            placeholder="Search text in the repo"
-            aria-label="Search text in the repo"
-            enterKeyHint="search"
-            autoComplete="off"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={onKeyDown}
-          />
-          {pending ? (
-            <span className="search-spinner" aria-hidden="true" />
-          ) : null}
-          <button
-            type="button"
-            className="icon-button"
-            aria-label="Close search"
-            onClick={onClose}
-          >
-            <X size={20} />
-          </button>
-        </div>
-        <div className="search-main">
-          <div className="search-results" ref={listRef} role="listbox">
-            {matches.map((match, index) => {
-              const header = match.path !== previous;
-              previous = match.path;
-              return (
-                <Fragment key={`${match.path}:${match.line}:${index}`}>
-                  {header ? (
-                    <ResultHeader path={match.path} info={props.info} />
-                  ) : null}
-                  <button
-                    type="button"
-                    role="option"
-                    aria-selected={index === selected}
-                    className={`result-row${index === selected ? ' selected' : ''}`}
-                    onClick={() => onOpen(match.path, match.line)}
-                    onMouseMove={() => {
-                      if (props.isWide && index !== selected)
-                        setSelected(index);
-                    }}
-                  >
-                    <span className="result-line">{match.line}</span>
-                    <span className="result-text">
-                      {match.clippedStart ? '…' : ''}
-                      {marked(match.text, find)}
-                      {match.clippedEnd ? '…' : ''}
-                    </span>
-                  </button>
-                </Fragment>
-              );
-            })}
-          </div>
-          {props.isWide ? (
-            <div className="search-preview">
-              {active && shown ? (
-                <>
-                  <div className="preview-title" title={active.path}>
-                    {active.path}:{active.line}
-                  </div>
-                  <FilePreview
-                    view={view}
-                    path={active.path}
-                    line={active.line}
-                    query={shown.query}
-                  />
-                </>
-              ) : (
-                <div className="preview-empty muted">
-                  The selected result shows here.
-                </div>
-              )}
+      onClose={onClose}
+      isWide={props.isWide}
+      preview={
+        active && shown ? (
+          <>
+            <div className="preview-title" title={active.path}>
+              {active.path}
+              {active.line === null ? '' : `:${active.line}`}
             </div>
-          ) : null}
-        </div>
-        <div className="search-status">
-          <span>{status}</span>
-          {props.isWide ? (
-            <span className="search-keys muted">
-              ↑↓ or Ctrl+N/P to move · Enter to open · Esc to close
+            <FilePreview
+              view={view}
+              path={active.path}
+              line={active.line}
+              query={shown.query}
+            />
+          </>
+        ) : null
+      }
+    >
+      {files.length > 0 ? (
+        <div className="result-file result-group">
+          File names
+          {named.length > files.length ? (
+            <span className="muted">
+              First {files.length} of {named.length.toLocaleString()}
             </span>
           ) : null}
         </div>
-      </div>
-    </div>
+      ) : null}
+      {files.map((found, fileIndex) => (
+        <FileResult
+          key={found.path}
+          found={found}
+          selected={fileIndex === index}
+          info={props.info}
+          onOpen={() => onOpen(found.path, null)}
+          onHover={() => {
+            if (props.isWide && fileIndex !== index) setSelected(fileIndex);
+          }}
+        />
+      ))}
+      {matches.map((match, matchIndex) => {
+        const row = files.length + matchIndex;
+        const header = match.path !== previous;
+        previous = match.path;
+        return (
+          <Fragment key={`${match.path}:${match.line}:${matchIndex}`}>
+            {header ? (
+              <ResultHeader path={match.path} info={props.info} />
+            ) : null}
+            <button
+              type="button"
+              role="option"
+              aria-selected={row === index}
+              className={`result-row${row === index ? ' selected' : ''}`}
+              onClick={() => onOpen(match.path, match.line)}
+              onMouseMove={() => {
+                if (props.isWide && row !== index) setSelected(row);
+              }}
+            >
+              <span className="result-line">{match.line}</span>
+              <span className="result-text">
+                {match.clippedStart ? '…' : ''}
+                <Marked
+                  text={match.text}
+                  ranges={find?.ranges(match.text) ?? []}
+                />
+                {match.clippedEnd ? '…' : ''}
+              </span>
+            </button>
+          </Fragment>
+        );
+      })}
+    </SearchPanel>
   );
 }

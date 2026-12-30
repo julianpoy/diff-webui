@@ -1,6 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import {
   commentOnSelection,
   fileSection,
@@ -11,6 +11,14 @@ import {
 } from './helpers.ts';
 
 const fixture = resolve('.tmp/e2e-readonly/demo-app');
+
+function rowBefore(separator: Locator) {
+  return separator.locator('xpath=preceding-sibling::*[1]');
+}
+
+function rowAfter(separator: Locator) {
+  return separator.locator('xpath=following-sibling::*[1]');
+}
 
 test('shows every changed file with its status', async ({ page }) => {
   await openApp(page);
@@ -133,6 +141,33 @@ test('switches worktrees from the dropdown', async ({ page }) => {
   await expect(page).toHaveURL(/demo-app-feature/);
 });
 
+test('filters worktrees and opens the first match with enter', async ({
+  page,
+}) => {
+  await openApp(page);
+  await openDrawer(page);
+  const picker = page.getByRole('button', { name: 'Select worktree' });
+  await picker.click();
+  const options = page.getByRole('option');
+  await expect(options).toHaveCount(2);
+  const feature = options.filter({ hasText: 'feat/timers' });
+  await expect(feature).toContainText('17 changed');
+  await expect(feature).toContainText('3 unmerged');
+  await expect(options.filter({ hasText: 'fix/typo' })).not.toContainText(
+    'unmerged',
+  );
+  const filter = page.getByRole('searchbox', { name: 'Filter worktrees' });
+  await filter.fill('nope');
+  await expect(options).toHaveCount(0);
+  await expect(page.locator('.worktree-list')).toContainText(
+    'No worktrees match.',
+  );
+  await filter.fill('typo');
+  await expect(options).toHaveCount(1);
+  await filter.press('Enter');
+  await expect(page.locator('.topbar-branch')).toHaveText('fix/typo');
+});
+
 test('selects lines with taps before commenting', async ({ page }) => {
   await openApp(page);
   const section = fileSection(page, 'src/server.ts');
@@ -175,7 +210,7 @@ test('adds a comment on a range and exports the review', async ({ page }) => {
   await page.getByRole('button', { name: 'Markdown' }).click();
   const markdown = page.locator('.review-preview');
   await expect(markdown).toContainText('### `src/server.ts`');
-  await expect(markdown).toContainText('**Lines 12-14**');
+  await expect(markdown).toContainText('**C1: Lines 12-14**');
   await expect(markdown).toContainText('+      response.statusCode = 200;');
   await expect(markdown).toContainText('Drop the explicit status code.');
 });
@@ -221,6 +256,66 @@ test('reveals hidden context lines', async ({ page }) => {
   ).toContainText('createServer');
   await expect(section.locator('.ln-expanded')).toHaveCount(8);
   await expect(section.locator('.hunk-row')).toHaveCount(1);
+});
+
+test('shows expanded lines on the side of the arrow that was used', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  const separator = section.locator('.hunk-row', { hasText: 'function_54' });
+  await separator
+    .getByRole('button', { name: 'Show more lines above this change' })
+    .click();
+  await expect(section.locator('.ln-expanded')).toHaveCount(20);
+  await expect(separator).toContainText('@@ -202,27 +203,28 @@');
+  await expect(rowAfter(separator)).toHaveAttribute('data-line', '203');
+  await expect(rowBefore(separator)).toHaveAttribute('data-line', '49');
+
+  await separator
+    .getByRole('button', { name: 'Show more lines below the previous change' })
+    .click();
+  await expect(section.locator('.ln-expanded')).toHaveCount(40);
+  await expect(rowAfter(separator)).toHaveAttribute('data-line', '203');
+  await expect(rowBefore(separator)).toHaveAttribute('data-line', '69');
+});
+
+test('hides the separator once every line between two changes is shown', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  const separator = section.locator('.hunk-row', { hasText: 'function_54' });
+  const up = separator.getByRole('button', {
+    name: 'Show more lines above this change',
+  });
+  for (const first of ['203', '183', '163', '143', '123', '103', '83', '63']) {
+    await up.click();
+    await expect(rowAfter(separator)).toHaveAttribute('data-line', first);
+  }
+  await separator.getByRole('button', { name: 'Show 13 hidden lines' }).click();
+  await expect(separator).toHaveCount(0);
+  await expect(section.locator('.ln-expanded')).toHaveCount(173);
+});
+
+test('says so when hidden lines are no longer in the file', async ({
+  page,
+}) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  const separator = section.locator('.hunk-row', { hasText: 'function_54' });
+  const path = `${fixture}/app/models.py`;
+  const original = readFileSync(path, 'utf8');
+  try {
+    writeFileSync(path, 'def helper(value):\n');
+    await separator
+      .getByRole('button', { name: 'Show more lines above this change' })
+      .click();
+    await expect(page.locator('.toast')).toContainText('Refresh to show');
+    await expect(section.locator('.ln-expanded')).toHaveCount(0);
+  } finally {
+    writeFileSync(path, original);
+  }
 });
 
 test('loads large and generated files on demand', async ({ page }) => {

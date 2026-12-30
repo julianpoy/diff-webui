@@ -9,18 +9,22 @@ import {
   Fragment,
   memo,
   useCallback,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type MouseEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 import type { DiffFile, Hunk, LineKind, Segment } from '../../shared/schema.ts';
 import type { Range } from '../../shared/search.ts';
 import { api } from '../api.ts';
 import { lineMarks, useFind } from '../find.ts';
-import { computeGaps, type Gap } from '../gaps.ts';
+import { computeGaps, headerFrom, type Gap } from '../gaps.ts';
 import { atFileLevel, useDiffActions } from '../diffContext.ts';
 import { lineOf, useLineDrag } from '../lineDrag.ts';
 import { selectionFor } from '../lineSelection.ts';
+import { captureAnchor, restoreAnchor } from '../scrollAnchor.ts';
 import {
   commentAnchor,
   type CommentSide,
@@ -33,6 +37,10 @@ import { CommentThread } from './Comments.tsx';
 import { toast } from './Toasts.tsx';
 
 const expandStep = 20;
+const wholeStep = 4000;
+const wholeLimit = 20000;
+const changedMessage =
+  'This file changed since the diff was loaded. Refresh to show more lines.';
 
 interface LineRow {
   type: 'line';
@@ -263,6 +271,8 @@ interface HunkListProps {
   comments: ReviewComment[];
   showBoth: boolean;
   split: boolean;
+  whole: boolean;
+  onWhole: (whole: boolean) => void;
 }
 
 type DisplayItem =
@@ -324,9 +334,21 @@ function pairRows(rows: Row[]): DisplayItem[] {
   return items;
 }
 
-export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
+export function HunkList({
+  file,
+  comments,
+  showBoth,
+  split,
+  whole,
+  onWhole,
+}: HunkListProps) {
   const actions = useDiffActions();
   const [expansions, setExpansions] = useState<Record<number, Expansion>>({});
+  const [wholeExpansions, setWholeExpansions] = useState<Record<
+    number,
+    Expansion
+  > | null>(null);
+  const shown = whole && wholeExpansions ? wholeExpansions : expansions;
   const [revealed, setRevealed] = useState<Map<number, Segment[]>>(
     () => new Map(),
   );
@@ -368,7 +390,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
       }
     };
     gaps.forEach((gap, gapIndex) => {
-      const expansion = expansions[gapIndex] ?? { top: 0, bottom: 0 };
+      const expansion = shown[gapIndex] ?? { top: 0, bottom: 0 };
       const size =
         gap.end === null ? null : Math.max(0, gap.end - gap.start + 1);
       const remaining =
@@ -398,23 +420,28 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
       const showHeader =
         remaining === null ||
         remaining > 0 ||
-        size === 0 ||
+        (size === 0 && gapIndex === 0) ||
         stageLabel !== null;
-      if (gap.end !== null)
-        pushRevealed(gap, gap.end - expansion.bottom + 1, gap.end);
+      const pushBottom = () => {
+        if (gap.end !== null)
+          pushRevealed(gap, gap.end - expansion.bottom + 1, gap.end);
+      };
+      if (remaining === 0) pushBottom();
       if (hunk && showHeader) {
         result.push({
           type: 'hunk',
           key: `h${gapIndex}`,
           hunkIndex: gapIndex,
           gapIndex,
-          header: hunk.header,
+          header:
+            remaining === 0 ? hunk.header : headerFrom(hunk, expansion.bottom),
           section: hunk.section,
           remaining: size === 0 ? 0 : remaining,
           first: gapIndex === 0,
           last: false,
         });
       }
+      if (remaining !== 0) pushBottom();
       hunk?.lines.forEach((line, lineIndex) => {
         result.push({
           type: 'line',
@@ -429,7 +456,7 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
       });
     });
     return result;
-  }, [gaps, expansions, revealed, file.hunks, stageLabel]);
+  }, [gaps, shown, revealed, file.hunks, stageLabel]);
 
   const expand = useCallback(
     async (gapIndex: number, direction: 'up' | 'down' | 'all') => {
@@ -459,6 +486,10 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
         const response = await api.lines(actions.view, file.path, from, to);
         actions.mergePalette(response.palette);
         const count = response.lines.length;
+        if (gap.end !== null && count < to - from + 1) {
+          toast(changedMessage, 'error');
+          return;
+        }
         setRevealed((previous) => {
           const next = new Map(previous);
           response.lines.forEach((segs, index) =>
@@ -486,6 +517,78 @@ export function HunkList({ file, comments, showBoth, split }: HunkListProps) {
     },
     [gaps, expansions, actions, file.path],
   );
+
+  const loadWhole = async (signal: AbortSignal) => {
+    if ((total ?? 0) > wholeLimit)
+      throw new Error('This file is too long to show in the diff.');
+    const loaded = new Map(revealed);
+    const next: Record<number, Expansion> = {};
+    let lastLine = total;
+    for (const [gapIndex, gap] of gaps.entries()) {
+      const { top, bottom } = expansions[gapIndex] ?? { top: 0, bottom: 0 };
+      const end = gap.end === null ? null : gap.end - bottom;
+      let from = gap.start + top;
+      while (end === null || from <= end) {
+        const step = from + wholeStep - 1;
+        const to = end === null ? step : Math.min(end, step);
+        const response = await api.lines(
+          actions.view,
+          file.path,
+          from,
+          to,
+          signal,
+        );
+        actions.mergePalette(response.palette);
+        response.lines.forEach((segs, index) =>
+          loaded.set(response.start + index, segs),
+        );
+        const count = response.lines.length;
+        from += count;
+        if (count === to - (from - count) + 1) continue;
+        if (end !== null) throw new Error(changedMessage);
+        lastLine = response.total;
+        break;
+      }
+      next[gapIndex] = { top: from - gap.start, bottom };
+    }
+    return { loaded, next, lastLine };
+  };
+  const loadWholeRef = useRef(loadWhole);
+  loadWholeRef.current = loadWhole;
+
+  const needsWhole = whole && !wholeExpansions;
+  useEffect(() => {
+    if (!needsWhole) return;
+    const controller = new AbortController();
+    setBusy(true);
+    loadWholeRef
+      .current(controller.signal)
+      .then(({ loaded, next, lastLine }) => {
+        if (controller.signal.aborted) return;
+        const anchor = captureAnchor();
+        flushSync(() => {
+          setRevealed(loaded);
+          setTotal(lastLine);
+          setWholeExpansions(next);
+        });
+        restoreAnchor(anchor);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        toast(
+          error instanceof Error ? error.message : 'Could not load lines',
+          'error',
+        );
+        onWhole(false);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => {
+      controller.abort();
+      setBusy(false);
+    };
+  }, [needsWhole, onWhole]);
 
   const composer =
     actions.composer?.path === file.path &&

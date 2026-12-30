@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import {
   commentOnSelection,
   expectStickyFilter,
@@ -79,6 +79,33 @@ test('reaches every menu item on a short screen', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
 });
 
+test('marks every file in a folder as viewed and back', async ({ page }) => {
+  await openApp(page);
+  await openDrawer(page);
+  const drawer = page.locator('.drawer');
+  const viewedRows = drawer.locator('.file-row.viewed');
+  const checks = drawer.getByRole('img', { name: 'All viewed' });
+
+  await fileMenu(page, 'src/modern', 'Mark all as viewed');
+  await expect(viewedRows).toHaveCount(1);
+  await expect(checks).toHaveCount(1);
+  await fileMenu(page, 'src', 'Mark all as viewed');
+  await expect(viewedRows).toHaveCount(8);
+  await expect(checks).toHaveCount(2);
+  await expect(fileSection(page, 'src/server.ts')).toHaveClass(/collapsed/);
+  await expect(fileSection(page, 'README.md')).not.toHaveClass(/collapsed/);
+
+  await drawer
+    .getByRole('button', { name: 'More actions for src', exact: true })
+    .click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Mark all as viewed' }),
+  ).toBeDisabled();
+  await page.getByRole('menuitem', { name: 'Mark all as unviewed' }).click();
+  await expect(viewedRows).toHaveCount(0);
+  await expect(checks).toHaveCount(0);
+});
+
 test('jumps to the next file that is not viewed', async ({ page }) => {
   await openApp(page);
   await fileSection(page, 'app/models.py').locator('.viewed-toggle').click();
@@ -121,6 +148,95 @@ test('copies a file path from the file menu', async ({ page }) => {
     .click();
   await page.getByRole('menuitem', { name: 'Copy path' }).click();
   await expect(page.locator('.toast')).toContainText('Path copied');
+});
+
+async function fileMenu(page: Page, path: string, item: string) {
+  await page
+    .getByRole('button', { name: `More actions for ${path}`, exact: true })
+    .click();
+  await page.getByRole('menuitem', { name: item, exact: true }).click();
+}
+
+test('opens the current and the previous version from the file menu', async ({
+  page,
+}) => {
+  await openApp(page);
+  const viewer = page.locator('.viewer');
+  await fileMenu(page, 'src/server.ts', 'View file');
+  await expect(viewer).toContainText('retries: 5');
+  await expect(viewer).toContainText('import { createServer }');
+  await page.getByRole('button', { name: 'Close file' }).click();
+
+  await fileMenu(page, 'src/modern/new-name.ts', 'View previous version');
+  await expect(viewer.locator('.viewer-path')).toHaveText(
+    'src/legacy/old-name.ts',
+  );
+  await expect(viewer).toContainText('legacy = true');
+  await expect(viewer.locator('.viewer-subtitle')).toContainText('At commit');
+  await page.getByRole('button', { name: 'Current version' }).click();
+  await expect(viewer).toContainText('legacy = false');
+  await page.getByRole('button', { name: 'Close file' }).click();
+
+  await fileMenu(page, 'src/remove-me.js', 'View previous version');
+  await expect(viewer).toContainText('removeMe');
+  await expect(
+    page.getByRole('button', { name: 'Current version' }),
+  ).toHaveCount(0);
+  await page.getByRole('button', { name: 'Close file' }).click();
+
+  await page
+    .getByRole('button', { name: 'More actions for src/new-feature.ts' })
+    .click();
+  await expect(page.getByRole('menuitem', { name: 'View file' })).toBeVisible();
+  await expect(
+    page.getByRole('menuitem', { name: 'View previous version' }),
+  ).toHaveCount(0);
+});
+
+test('shows the whole file and goes back to the changes', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  const line = section.locator('.ln[data-side="new"][data-line="225"]');
+  await line.evaluate((element) =>
+    window.scrollBy({ top: element.getBoundingClientRect().top - 120 }),
+  );
+  const top = () =>
+    line.evaluate((element) => Math.round(element.getBoundingClientRect().top));
+  const before = await top();
+  await fileMenu(page, 'app/models.py', 'Show whole file');
+  await expect(section.locator('.hunk-row')).toHaveCount(0);
+  await expect(section.locator('.ln:not(.ln-del)')).toHaveCount(324);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  const numbers = await section
+    .locator('.ln[data-side="new"]')
+    .evaluateAll((rows) => rows.map((row) => Number(row.dataset['line'])));
+  expect(numbers).toEqual(numbers.map((_, index) => index + 1));
+
+  await fileMenu(page, 'app/models.py', 'Show only changes');
+  await expect(section.locator('.hunk-row')).toHaveCount(3);
+  await expect(section.locator('.ln-expanded')).toHaveCount(0);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+});
+
+test('opens the drawer at a file from its menu', async ({ page }) => {
+  await openApp(page);
+  await fileMenu(page, 'src/windows.txt', 'Show in file list');
+  await expect(page.locator('.drawer.open')).toBeVisible();
+  const row = page.locator('.drawer .file-row', { hasText: 'windows.txt' });
+  await expect(row).toBeInViewport({ ratio: 1 });
+  await expect(row).toBeFocused();
+});
+
+test('opens the staged version without comments', async ({ page }) => {
+  await openApp(page, '?layers=unstaged');
+  await fileMenu(page, 'src/server.ts', 'View previous version');
+  const viewer = page.locator('.viewer');
+  await expect(viewer).toContainText('retries: 3');
+  await expect(viewer.locator('.viewer-subtitle')).toContainText(
+    'Staged version, read only',
+  );
+  await viewer.locator('.ln[data-line="2"] .gutter').click();
+  await expect(viewer.locator('.line-add')).toHaveCount(0);
 });
 
 test('comments on a whole file, then edits and deletes it', async ({
@@ -214,6 +330,87 @@ test('clears the comments after copying and can undo it', async ({ page }) => {
   await expect(
     page.getByRole('button', { name: 'Copy and clear' }),
   ).toBeVisible();
+});
+
+async function commentOnLine(
+  page: Page,
+  path: string,
+  line: number,
+  body: string,
+) {
+  const section = fileSection(page, path);
+  await section.locator(`.ln[data-line="${line}"] .gutter`).last().tap();
+  await commentOnSelection(page);
+  await page.locator('.composer textarea').fill(body);
+  await page.getByRole('button', { name: 'Comment', exact: true }).click();
+  await expect(
+    section.locator('.comment-card', { hasText: body }),
+  ).toBeVisible();
+}
+
+test('numbers comments and keeps counting after a clear', async ({ page }) => {
+  await openApp(page);
+  await commentOnLine(page, 'src/server.ts', 12, 'First note.');
+  await commentOnLine(page, 'app/models.py', 45, 'Second note.');
+  await expect(
+    fileSection(page, 'app/models.py').locator('.comment-id'),
+  ).toHaveText('C2');
+  await page.getByRole('button', { name: /^Review/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Review' });
+  await expect(dialog.locator('.comment-id')).toHaveText(['C1', 'C2']);
+  await dialog.getByRole('button', { name: 'Markdown' }).click();
+  await expect(dialog.locator('.review-preview')).toContainText(
+    '**C2: Line 45**',
+  );
+  await dialog.getByRole('button', { name: 'Comments', exact: true }).click();
+  const reset = dialog.getByRole('button', { name: 'Reset numbering to C1' });
+  await expect(reset).toHaveCount(0);
+  page.once('dialog', (prompt) => void prompt.accept());
+  await dialog.getByRole('button', { name: 'Clear' }).click();
+  await expect(dialog).toContainText('The next comment is C3.');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+
+  await commentOnLine(page, 'src/server.ts', 12, 'Third note.');
+  const id = fileSection(page, 'src/server.ts').locator('.comment-id');
+  await expect(id).toHaveText('C3');
+  await page.getByRole('button', { name: 'Delete' }).click();
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await reset.click();
+  await expect(reset).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await commentOnLine(page, 'src/server.ts', 12, 'Fresh start.');
+  await expect(id).toHaveText('C1');
+});
+
+test('searches the comments in the review', async ({ page }) => {
+  await openApp(page);
+  await commentOnLine(page, 'src/server.ts', 12, 'Drop the status code.');
+  await commentOnLine(page, 'app/models.py', 45, 'Why add here?');
+  await page.getByRole('button', { name: /^Review/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Review' });
+  const search = dialog.getByRole('searchbox', { name: 'Search comments' });
+  const ids = dialog.locator('.comment-id');
+  await search.fill('status');
+  await expect(ids).toHaveText('C1');
+  await expect(dialog.locator('.review-body mark')).toHaveText('status');
+  await search.fill('helper');
+  await expect(ids).toHaveText('C2');
+  await expect(dialog.locator('.review-code mark')).toHaveText('helper');
+  await search.fill('nothing');
+  await expect(dialog).toContainText('No comments match.');
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(ids).toHaveCount(2);
+  await search.fill('c2');
+  await expect(ids).toHaveText('C2');
+  await search.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    fileSection(page, 'app/models.py').locator('.comment-card'),
+  ).toBeInViewport();
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await expect(search).toHaveValue('');
+  await expect(ids).toHaveCount(2);
 });
 
 test('steps between files with the floating buttons', async ({ page }) => {

@@ -2,6 +2,7 @@ import { FileDiff, Pencil, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { useDiffActions, type ComposerState } from '../diffContext.ts';
 import {
+  commentId,
   deleteComment,
   type ReviewComment,
   type SnippetLine,
@@ -173,6 +174,7 @@ export function CommentCard({
   const outdated = actions.outdated.has(comment.id);
   return (
     <article className={`comment-card${outdated ? ' outdated' : ''}`}>
+      <span className="comment-id">{commentId(comment)}</span>
       {outdated ? (
         <figure className="suggestion outdated-code">
           <figcaption className="suggestion-title">

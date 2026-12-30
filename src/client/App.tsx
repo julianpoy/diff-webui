@@ -7,6 +7,7 @@ import {
   CircleAlert,
   Eye,
   EyeOff,
+  FileSearch,
   ListChevronsDownUp,
   ListChevronsUpDown,
   Minus,
@@ -50,7 +51,8 @@ import { matcher } from '../shared/search.ts';
 import { api, ApiError, type ViewParams } from './api.ts';
 import { CompareControls } from './components/CompareControls.tsx';
 import { FileDiff, type ViewedState } from './components/FileDiff.tsx';
-import { FileList } from './components/FileList.tsx';
+import { FileFinder } from './components/FileFinder.tsx';
+import { FileList, type RevealRequest } from './components/FileList.tsx';
 import {
   FileViewer,
   type ViewerFindRequest,
@@ -88,11 +90,19 @@ import {
   type LineTarget,
   type PickMode,
 } from './lineSelection.ts';
+import {
+  enterEntry,
+  historyLayer,
+  pushEntry,
+  replaceEntry,
+} from './navigation.ts';
 import { lockScroll } from './scrollLock.ts';
 import {
+  anchorTop,
   captureAnchor,
   restoreAnchor,
   topOffset,
+  type LinePosition,
   type ScrollAnchor,
 } from './scrollAnchor.ts';
 import {
@@ -110,6 +120,7 @@ import {
 } from './state/review.ts';
 import { useIsWide, useResolvedTheme, useSettings } from './state/settings.ts';
 import { persistentStore, readStorage, writeStorage } from './state/store.ts';
+import { isTyping } from './typing.ts';
 
 const layersStore = persistentStore(
   'diff-webui:layers',
@@ -158,15 +169,7 @@ interface ViewerState {
   path: string;
   line: number | null;
   rev: ViewerRev | null;
-}
-
-const historyStateSchema = z.object({
-  layer: z.enum(['viewer', 'search', 'tree']),
-});
-
-function historyLayer(): 'viewer' | 'search' | 'tree' | null {
-  const parsed = historyStateSchema.safeParse(window.history.state);
-  return parsed.success ? parsed.data.layer : null;
+  plain: boolean;
 }
 
 function viewerFromUrl(): ViewerState | null {
@@ -179,6 +182,7 @@ function viewerFromUrl(): ViewerState | null {
     path,
     line: Number.isInteger(line) && line > 0 ? line : null,
     rev: sha ? { sha, from: params.get('revfrom') ?? path } : null,
+    plain: params.get('plain') === '1',
   };
 }
 
@@ -195,6 +199,7 @@ function buildUrl(view: ViewParams, viewer: ViewerState | null): string {
   if (viewer) {
     params.set('file', viewer.path);
     if (viewer.line) params.set('line', String(viewer.line));
+    if (viewer.plain) params.set('plain', '1');
     if (viewer.rev) {
       params.set('rev', viewer.rev.sha);
       if (viewer.rev.from !== viewer.path)
@@ -226,14 +231,6 @@ function pressesButton(target: EventTarget | null): boolean {
     target.closest(
       'button, a, label, summary, [role="button"], input[type="checkbox"]',
     ),
-  );
-}
-
-function isTyping(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.isContentEditable ||
-      ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
   );
 }
 
@@ -304,6 +301,13 @@ function absoluteTop(element: Element): number {
   return element.getBoundingClientRect().top + window.scrollY;
 }
 
+function isAtFile(section: HTMLElement | undefined): boolean {
+  if (!section) return false;
+  const end = document.documentElement.scrollHeight - window.innerHeight;
+  const top = Math.min(end, absoluteTop(section) - topOffset());
+  return Math.abs(window.scrollY - top) < 4;
+}
+
 export function App() {
   const settings = useSettings();
   const theme = useResolvedTheme();
@@ -354,10 +358,15 @@ export function App() {
   } | null>(null);
   const [viewer, setViewer] = useState<ViewerState | null>(viewerFromUrl);
   const [viewerFind, setViewerFind] = useState<ViewerFindRequest | null>(null);
+  const [viewerPosition, setViewerPosition] = useState<LinePosition | null>(
+    null,
+  );
   const viewerRef = useRef(viewer);
   viewerRef.current = viewer;
   const [searchOpen, setSearchOpen] = useState<{ query: string } | null>(null);
   const [treeOpen, setTreeOpen] = useState(false);
+  const [finderOpen, setFinderOpen] = useState(false);
+  const panelOpen = Boolean(searchOpen) || treeOpen || finderOpen;
   const [repoPaths, setRepoPaths] = useState<{
     key: string;
     paths: string[];
@@ -884,31 +893,59 @@ export function App() {
 
   const scrollJob = useRef(0);
 
-  const scrollToPath = useCallback(
-    (path: string, line?: { side: string; line: number }) => {
-      ensureRendered(path);
+  const jumpingTo = useRef<string | null>(null);
+
+  const scrollToTarget = useCallback(
+    (find: () => number | null, path: string | null = null) => {
       const job = ++scrollJob.current;
+      jumpingTo.current = path;
       let landed: number | null = null;
       const go = (attempt: number) => {
         if (job !== scrollJob.current) return;
-        if (landed !== null && Math.abs(window.scrollY - landed) > 1) return;
-        const section = sections.current.get(path);
-        if (!section) return;
-        const offset = topOffset();
-        let target = absoluteTop(section) - offset;
-        if (line) {
-          const row = section.querySelector(
-            `.ln[data-side="${line.side}"][data-line="${line.line}"]`,
-          );
-          if (row) target = absoluteTop(row) - offset - 96;
+        const moved = landed !== null && Math.abs(window.scrollY - landed) > 1;
+        const target = moved ? null : find();
+        if (target !== null) {
+          window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
+          landed = window.scrollY;
         }
-        window.scrollTo({ top: Math.max(0, target), behavior: 'auto' });
-        landed = window.scrollY;
-        if (attempt < 3) window.setTimeout(() => go(attempt + 1), 80);
+        if (target !== null && attempt < 3)
+          window.setTimeout(() => go(attempt + 1), 80);
+        else jumpingTo.current = null;
       };
       go(0);
     },
-    [ensureRendered],
+    [],
+  );
+
+  const scrollToPath = useCallback(
+    (path: string, line?: { side: string; line: number }) => {
+      ensureRendered(path);
+      scrollToTarget(() => {
+        const section = sections.current.get(path);
+        if (!section) return null;
+        const offset = topOffset();
+        const row = line
+          ? section.querySelector(
+              `.ln[data-side="${line.side}"][data-line="${line.line}"]`,
+            )
+          : null;
+        return row
+          ? absoluteTop(row) - offset - 96
+          : absoluteTop(section) - offset;
+      }, path);
+    },
+    [ensureRendered, scrollToTarget],
+  );
+
+  const scrollToPathSoon = useCallback(
+    (path: string, line?: { side: string; line: number }) => {
+      const job = ++scrollJob.current;
+      jumpingTo.current = path;
+      window.requestAnimationFrame(() => {
+        if (job === scrollJob.current) scrollToPath(path, line);
+      });
+    },
+    [scrollToPath],
   );
 
   useEffect(() => {
@@ -1011,6 +1048,37 @@ export function App() {
     },
     [viewedStates, viewedScope, keepHeaderInPlace, saveViewedVersions],
   );
+
+  const markFiles = (targets: DiffFile[], viewed: boolean) => {
+    const paths = new Set(targets.map((file) => file.path));
+    const unviewed = targets.filter(
+      (file) => viewedStates.get(file.path) !== 'viewed',
+    );
+    const anchor = captureAnchor();
+    flushSync(() => {
+      setViewed(
+        viewedScope,
+        viewed
+          ? unviewed.map((file) => [file.path, { hash: file.hash, blob: null }])
+          : targets.map((file) => [file.path, null]),
+      );
+      if (viewed) {
+        setComposer((current) =>
+          current?.origin === 'diff' && paths.has(current.path)
+            ? null
+            : current,
+        );
+        setFindOpened((current) =>
+          current && paths.has(current) ? null : current,
+        );
+      }
+      setCollapsedOverrides(
+        (current) => new Map([...current].filter(([path]) => !paths.has(path))),
+      );
+    });
+    restoreAnchor(anchor);
+    if (viewed) saveViewedVersions(unviewed);
+  };
 
   const viewedRef = useRef(viewedHashes);
   viewedRef.current = viewedHashes;
@@ -1244,6 +1312,52 @@ export function App() {
     [],
   );
 
+  const openViewer = useCallback(
+    (
+      path: string,
+      line: number | null,
+      mode: 'push' | 'replace',
+      rev: ViewerRev | null = null,
+      plain = false,
+    ) => {
+      const next = { path, line, rev, plain };
+      const url = buildUrl(viewRef.current, next);
+      if (mode === 'push') pushEntry('viewer', url);
+      else replaceEntry('viewer', url);
+      setViewer(next);
+      setViewerPosition(null);
+      setViewerFind(null);
+      setSearchOpen(null);
+      setTreeOpen(false);
+      setFinderOpen(false);
+      if (!isWide) setDrawerOpen(false);
+    },
+    [isWide],
+  );
+
+  const viewFile = useCallback(
+    (path: string) => openViewer(path, null, 'push', null, true),
+    [openViewer],
+  );
+
+  const [reveal, setReveal] = useState<RevealRequest | null>(null);
+  const showInList = useCallback((path: string) => {
+    setDrawerOpen(true);
+    setReveal({ path, nonce: Date.now() });
+  }, []);
+
+  const oldRev = diff?.oldRev ?? null;
+  const viewPrevious = useCallback(
+    (file: DiffFile) => {
+      if (oldRev)
+        openViewer(file.oldPath ?? file.path, null, 'push', {
+          sha: oldRev,
+          from: file.path,
+        });
+    },
+    [openViewer, oldRev],
+  );
+
   const actions: DiffActions = useMemo(
     () => ({
       view: diffView ?? view,
@@ -1262,6 +1376,10 @@ export function App() {
       mergePalette,
       loadFile,
       toggleViewed,
+      oldRev,
+      viewFile,
+      viewPrevious,
+      showInList,
       showSinceViewed,
       toggleCollapsed,
       stageFile,
@@ -1286,6 +1404,10 @@ export function App() {
       mergePalette,
       loadFile,
       toggleViewed,
+      oldRev,
+      viewFile,
+      viewPrevious,
+      showInList,
       showSinceViewed,
       toggleCollapsed,
       stageFile,
@@ -1296,6 +1418,8 @@ export function App() {
 
   const selectFile = useCallback(
     (path: string) => {
+      if (jumpingTo.current !== path && !isAtFile(sections.current.get(path)))
+        pushEntry('diff', buildUrl(viewRef.current, null));
       if (!isWide) setDrawerOpen(false);
       const file = files.find((entry) => entry.path === path);
       if (file && isCollapsed(file) && viewedStates.get(path) !== 'viewed') {
@@ -1303,9 +1427,9 @@ export function App() {
           setCollapsedOverrides((current) => new Map(current).set(path, false)),
         );
       }
-      window.requestAnimationFrame(() => scrollToPath(path));
+      scrollToPathSoon(path);
     },
-    [files, isWide, isCollapsed, viewedStates, scrollToPath],
+    [files, isWide, isCollapsed, viewedStates, scrollToPathSoon],
   );
 
   const stepFile = useCallback(
@@ -1553,44 +1677,27 @@ export function App() {
     findAnchor.current = null;
   }, []);
 
-  const openViewer = useCallback(
-    (
-      path: string,
-      line: number | null,
-      mode: 'push' | 'replace',
-      rev: ViewerRev | null = null,
-    ) => {
-      const next = { path, line, rev };
-      const url = buildUrl(viewRef.current, next);
-      if (mode === 'push')
-        window.history.pushState({ layer: 'viewer' }, '', url);
-      else window.history.replaceState({ layer: 'viewer' }, '', url);
-      setViewer(next);
-      setViewerFind(null);
-      setSearchOpen(null);
-      setTreeOpen(false);
-      if (!isWide) setDrawerOpen(false);
-    },
-    [isWide],
-  );
-
   const closeViewer = useCallback(() => {
     if (historyLayer() === 'viewer') {
       window.history.back();
       return;
     }
     setViewer(null);
-    window.history.replaceState(null, '', buildUrl(viewRef.current, null));
+    replaceEntry('diff', buildUrl(viewRef.current, null));
   }, []);
 
   const showInDiff = useCallback(
     async (path: string, line: number | null) => {
       const file = filesRef.current.find((entry) => entry.path === path);
-      window.history.replaceState(null, '', buildUrl(viewRef.current, null));
+      const layer = historyLayer();
+      const url = buildUrl(viewRef.current, null);
+      if (layer === 'diff' || layer === 'viewer') pushEntry('diff', url);
+      else replaceEntry('diff', url);
       flushSync(() => {
         setViewer(null);
         setViewerFind(null);
         setSearchOpen(null);
+        setFinderOpen(false);
         if (!isWide) setDrawerOpen(false);
       });
       if (!file) return;
@@ -1600,23 +1707,9 @@ export function App() {
         findOpenedSeen.current = false;
         flushSync(() => setFindOpened(open));
       }
-      window.requestAnimationFrame(() =>
-        scrollToPath(path, line ? { side: 'new', line } : undefined),
-      );
+      scrollToPathSoon(path, line ? { side: 'new', line } : undefined);
     },
-    [isWide, loadFile, naturallyCollapsed, scrollToPath],
-  );
-
-  const openRepoSearch = useCallback(
-    (query: string) => {
-      if (historyLayer() !== 'search')
-        window.history.pushState({ layer: 'search' }, '', window.location.href);
-      flushSync(() => {
-        if (!isWide) setDrawerOpen(false);
-        setSearchOpen({ query });
-      });
-    },
-    [isWide],
+    [isWide, loadFile, naturallyCollapsed, scrollToPathSoon],
   );
 
   const closeRepoSearch = useCallback(() => {
@@ -1631,19 +1724,27 @@ export function App() {
 
   useEffect(() => {
     const onPop = () => {
-      const next = viewerFromUrl();
-      setViewer(next);
-      setViewerFind(null);
-      setSearchOpen((current) =>
-        historyLayer() === 'search' ? (current ?? { query: '' }) : null,
-      );
-      setTreeOpen(historyLayer() === 'tree');
+      const position = enterEntry();
+      const layer = historyLayer();
+      flushSync(() => {
+        setViewer(viewerFromUrl());
+        setViewerPosition(position?.viewer ?? null);
+        setViewerFind(null);
+        setSearchOpen((current) =>
+          layer === 'search' ? (current ?? { query: '' }) : null,
+        );
+        setTreeOpen(layer === 'tree');
+        setFinderOpen(layer === 'finder');
+      });
+      if (!position) return;
+      const { anchor, top } = position;
+      scrollToTarget(() => (anchor ? anchorTop(anchor) : top));
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, []);
+  }, [scrollToTarget]);
 
-  const overlayOpen = Boolean(viewer) || Boolean(searchOpen) || treeOpen;
+  const overlayOpen = Boolean(viewer) || panelOpen;
   useEffect(() => {
     if (!overlayOpen) return;
     return lockScroll();
@@ -1679,8 +1780,7 @@ export function App() {
   const pathsLoaded = repoPaths?.key === pathsKey;
   const openTree = useCallback(() => {
     if (!pathsLoaded) loadPaths();
-    if (historyLayer() !== 'tree')
-      window.history.pushState({ layer: 'tree' }, '', window.location.href);
+    if (historyLayer() !== 'tree') pushEntry('tree', window.location.href);
     flushSync(() => {
       if (!isWide) setDrawerOpen(false);
       setSearchOpen(null);
@@ -1688,13 +1788,31 @@ export function App() {
     });
   }, [loadPaths, pathsLoaded, isWide]);
 
-  const focusFileFilter = useCallback(() => {
-    flushSync(() => setDrawerOpen(true));
-    const input = document.getElementById('file-filter');
-    if (input instanceof HTMLInputElement) {
-      input.focus();
-      input.select();
-    }
+  const openRepoSearch = useCallback(
+    (query: string) => {
+      if (!pathsLoaded) loadPaths();
+      if (historyLayer() !== 'search')
+        pushEntry('search', window.location.href);
+      flushSync(() => {
+        if (!isWide) setDrawerOpen(false);
+        setSearchOpen({ query });
+      });
+    },
+    [isWide, loadPaths, pathsLoaded],
+  );
+
+  const openFinder = useCallback(() => {
+    if (!pathsLoaded) loadPaths();
+    if (historyLayer() !== 'finder') pushEntry('finder', window.location.href);
+    flushSync(() => {
+      if (!isWide) setDrawerOpen(false);
+      setFinderOpen(true);
+    });
+  }, [loadPaths, pathsLoaded, isWide]);
+
+  const closeFinder = useCallback(() => {
+    if (historyLayer() === 'finder') window.history.back();
+    else setFinderOpen(false);
   }, []);
 
   const selectFromList = (path: string) => {
@@ -1725,7 +1843,7 @@ export function App() {
     const onKey = (event: KeyboardEvent) => {
       const command = (event.metaKey || event.ctrlKey) && !event.altKey;
       const letter = event.key.toLowerCase();
-      if (command && !searchOpen && !treeOpen && !sheet) {
+      if (command && !panelOpen && !sheet) {
         if (!event.shiftKey && letter === 'f') {
           if (viewer) return;
           event.preventDefault();
@@ -1757,15 +1875,14 @@ export function App() {
         }
         if (!event.shiftKey && letter === 'p') {
           event.preventDefault();
-          focusFileFilter();
+          openFinder();
           return;
         }
       }
       if (
         event.key === 'F3' &&
         !viewer &&
-        !searchOpen &&
-        !treeOpen &&
+        !panelOpen &&
         findOpen &&
         findQuery
       ) {
@@ -1779,8 +1896,7 @@ export function App() {
         !event.ctrlKey &&
         (event.key === 'ArrowDown' || event.key === 'ArrowUp') &&
         !viewer &&
-        !searchOpen &&
-        !treeOpen &&
+        !panelOpen &&
         !sheet &&
         !isTyping(event.target)
       ) {
@@ -1797,7 +1913,7 @@ export function App() {
         clearChain();
         return;
       }
-      if (searchOpen || treeOpen || sheet) return;
+      if (panelOpen || sheet) return;
       if (event.key === 'Escape' && drawerOpen && !isWide) {
         event.preventDefault();
         setDrawerOpen(false);
@@ -1812,7 +1928,7 @@ export function App() {
           clearChain();
           event.preventDefault();
           if (event.key === 'g') openRepoSearch(selectedText() ?? '');
-          else focusFileFilter();
+          else openFinder();
           return;
         }
         if (pending.keys === ' ' && event.key === 's') {
@@ -1877,16 +1993,15 @@ export function App() {
     drawerOpen,
     isWide,
     viewer,
-    searchOpen,
+    panelOpen,
     findOpen,
     findQuery,
     openFind,
     closeFind,
     stepMatch,
     openRepoSearch,
-    focusFileFilter,
+    openFinder,
     selection,
-    treeOpen,
     openTree,
   ]);
 
@@ -2004,6 +2119,12 @@ export function App() {
 
   const menuItems: MenuEntry[] = [
     {
+      key: 'find-file',
+      label: 'Find file',
+      icon: <FileSearch size={16} />,
+      onSelect: openFinder,
+    },
+    {
       key: 'search-repo',
       label: 'Search repo',
       icon: <TextSearch size={16} />,
@@ -2081,32 +2202,14 @@ export function App() {
       label: 'Mark all as viewed',
       icon: <Eye size={16} />,
       disabled: files.length === 0 || viewedCount === files.length,
-      onSelect: () => {
-        const unviewed = files.filter(
-          (file) => viewedStates.get(file.path) !== 'viewed',
-        );
-        setViewed(
-          viewedScope,
-          unviewed.map((file) => [file.path, { hash: file.hash, blob: null }]),
-        );
-        saveViewedVersions(unviewed);
-        setComposer(null);
-        setFindOpened(null);
-        setCollapsedOverrides(new Map());
-      },
+      onSelect: () => markFiles(files, true),
     },
     {
       key: 'unmark-all',
       label: 'Mark all as unviewed',
       icon: <EyeOff size={16} />,
       disabled: viewedCount === 0,
-      onSelect: () => {
-        setViewed(
-          viewedScope,
-          files.map((file) => [file.path, null]),
-        );
-        setCollapsedOverrides(new Map());
-      },
+      onSelect: () => markFiles(files, false),
     },
   ];
   if (allowStaging) {
@@ -2162,19 +2265,18 @@ export function App() {
         !file.hunks.some((hunk) =>
           hunk.lines.some((line) => line.newNo === comment.end),
         ));
+    pushEntry('diff', buildUrl(viewRef.current, null));
     flushSync(() => {
       if (hidden) chooseSince(file, false);
       setCollapsedOverrides((current) =>
         new Map(current).set(file.path, false),
       );
     });
-    window.requestAnimationFrame(() =>
-      scrollToPath(
-        file.path,
-        comment.side === 'file'
-          ? undefined
-          : { side: comment.side, line: comment.end },
-      ),
+    scrollToPathSoon(
+      file.path,
+      comment.side === 'file'
+        ? undefined
+        : { side: comment.side, line: comment.end },
     );
   };
 
@@ -2198,6 +2300,10 @@ export function App() {
     () => new Map(files.map((file) => [file.path, file])),
     [files],
   );
+  const viewerDiff = useMemo(
+    () => diff?.files.find((file) => file.path === viewer?.path),
+    [diff, viewer?.path],
+  );
   const pathInfo = useCallback(
     (path: string): PathInfo => ({
       file: filesByPath.get(path) ?? null,
@@ -2206,9 +2312,10 @@ export function App() {
     }),
     [filesByPath, viewedStates, commentCounts],
   );
-  const openFromTree = (path: string) => {
+  const openFound = (path: string) => {
     if (presentPaths.has(path)) {
       setTreeOpen(false);
+      setFinderOpen(false);
       void showInDiff(path, null);
     } else openViewer(path, null, 'replace');
   };
@@ -2430,6 +2537,7 @@ export function App() {
                   worktrees={meta.worktrees}
                   current={view.worktree}
                   onSelect={selectWorktree}
+                  autoFocus={isWide}
                 />
               ) : null}
               <div className="drawer-section">
@@ -2458,8 +2566,12 @@ export function App() {
                   files={files}
                   viewed={viewedStates}
                   commentCounts={commentCounts}
-                  currentPath={currentPath}
+                  currentPath={
+                    viewer ? (viewer.rev?.from ?? viewer.path) : currentPath
+                  }
+                  reveal={reveal}
                   onSelect={selectFromList}
+                  onMark={markFiles}
                   repoPaths={
                     repoPaths?.key === pathsKey ? repoPaths.paths : null
                   }
@@ -2504,6 +2616,11 @@ export function App() {
               key={`${viewer.path}@${viewer.rev?.sha ?? ''}`}
               path={viewer.path}
               line={viewer.line}
+              position={viewerPosition}
+              hasCurrent={
+                filesByPath.get(viewer.rev?.from ?? viewer.path)?.status !==
+                'deleted'
+              }
               rev={viewer.rev}
               onOpenVersion={(rev) =>
                 openViewer(
@@ -2516,11 +2633,15 @@ export function App() {
                 )
               }
               view={diffView ?? view}
-              inDiff={!viewer.rev && presentPaths.has(viewer.path)}
-              isWide={isWide}
-              active={
-                !searchOpen && !treeOpen && !sheet && !(drawerOpen && !isWide)
+              diffFile={
+                viewer.rev ? null : (filesByPath.get(viewer.path) ?? null)
               }
+              fullDiff={viewer.rev ? null : (viewerDiff ?? null)}
+              plain={viewer.plain}
+              onPlain={(plain) => setViewer({ ...viewer, plain })}
+              viewedState={viewedStates.get(viewer.path) ?? 'none'}
+              isWide={isWide}
+              active={!panelOpen && !sheet && !(drawerOpen && !isWide)}
               comments={viewerComments}
               findRequest={viewerFind}
               onClose={() => closeViewer()}
@@ -2537,13 +2658,26 @@ export function App() {
               current={viewer?.path ?? currentPath}
               isWide={isWide}
               info={pathInfo}
-              onOpen={openFromTree}
+              onOpen={openFound}
               onClose={closeTree}
+            />
+          ) : null}
+          {finderOpen ? (
+            <FileFinder
+              view={diffView ?? view}
+              paths={pathsLoaded ? repoPaths.paths : null}
+              changed={presentPaths}
+              isWide={isWide}
+              info={pathInfo}
+              onOpen={openFound}
+              onClose={closeFinder}
             />
           ) : null}
           {searchOpen ? (
             <RepoSearch
               view={diffView ?? view}
+              paths={pathsLoaded ? repoPaths.paths : null}
+              changed={presentPaths}
               initialQuery={searchOpen.query}
               isWide={isWide}
               info={pathInfo}
@@ -2556,7 +2690,7 @@ export function App() {
               }
               onClose={closeRepoSearch}
             />
-          ) : treeOpen ? null : (
+          ) : panelOpen ? null : (
             <SelectionBar
               findLabel={viewer ? 'Find in file' : 'Find in diff'}
               onFind={(text) => {

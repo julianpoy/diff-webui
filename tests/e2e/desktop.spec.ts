@@ -308,7 +308,7 @@ test('finds in the diff with the keyboard', async ({ page }) => {
   await expect(input).toHaveValue('retries');
 });
 
-test('opens repo search with space s g and the filter with space s f', async ({
+test('opens repo search with space s g and the file finder with space s f', async ({
   page,
 }) => {
   await openApp(page);
@@ -345,7 +345,24 @@ test('opens repo search with space s g and the filter with space s f', async ({
   await page.keyboard.press(' ');
   await page.keyboard.press('s');
   await page.keyboard.press('f');
-  await expect(page.locator('#file-filter')).toBeFocused();
+  await expect(
+    page.getByRole('searchbox', { name: 'Find a file by name' }),
+  ).toBeFocused();
+});
+
+test('shows no comment button in the search preview', async ({ page }) => {
+  await openApp(page);
+  await page.keyboard.press('Control+Shift+F');
+  await page
+    .getByRole('searchbox', { name: 'Search text in the repo' })
+    .fill('timeout');
+  const line = page.locator('.preview .ln-target');
+  await line.hover();
+  await expect(line).toContainText('timeoutMs');
+  await expect(page.locator('.preview .line-add')).toHaveCount(0);
+  await page.keyboard.press('Enter');
+  await page.locator('.viewer .ln-target').hover();
+  await expect(page.locator('.viewer .line-add')).toHaveCount(1);
 });
 
 test('scrolls the page when space is pressed on its own', async ({ page }) => {
@@ -411,6 +428,8 @@ test('shows changes after opening one file from another', async ({ page }) => {
       '.ln[data-side="new"][data-line="3"]',
     ),
   ).toBeInViewport();
+  await page.goBack();
+  await expect(page.locator('.viewer-path')).toHaveText('src/timers.ts');
   await page.goBack();
   await expect(page.locator('.viewer-subtitle')).toContainText(
     'Not in this diff',
@@ -483,7 +502,10 @@ test('offers regular shortcuts next to the vim ones', async ({ page }) => {
   ).toBeFocused();
   await page.keyboard.press('Escape');
   await page.keyboard.press('ControlOrMeta+p');
-  await expect(page.locator('#file-filter')).toBeFocused();
+  await expect(
+    page.getByRole('searchbox', { name: 'Find a file by name' }),
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
   await focusPage(page);
   const active = page.locator('.drawer .file-row.active');
   await page.keyboard.press('Alt+ArrowDown');
@@ -533,4 +555,245 @@ test('moves through file history with vim keys and arrow keys', async ({
   await page.keyboard.press('Escape');
   await expect(panel).toHaveCount(0);
   await expect(page.locator('.viewer')).toBeVisible();
+});
+
+function lineTop(page: Page, selector: string) {
+  return page
+    .locator(selector)
+    .evaluate((element) => Math.round(element.getBoundingClientRect().top));
+}
+
+async function searchAndOpen(page: Page, query: string) {
+  await page.keyboard.press('Control+Shift+F');
+  await page
+    .getByRole('searchbox', { name: 'Search text in the repo' })
+    .fill(query);
+  await expect(page.locator('.search-spinner')).toHaveCount(0);
+  await page.locator('.result-row').first().click();
+  await expect(page.locator('.search-overlay')).toHaveCount(0);
+}
+
+test('goes back to the same place in the diff and in open files', async ({
+  page,
+}) => {
+  await openApp(page);
+  const diffLine =
+    '.file[data-path="app/models.py"] .ln[data-side="new"][data-line="225"]';
+  await page
+    .locator(diffLine)
+    .evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  const diffTop = await lineTop(page, diffLine);
+
+  await searchAndOpen(page, 'function_70');
+  const viewerLine = '.viewer .ln[data-line="150"]';
+  await expect(page.locator('.viewer .ln-target')).toBeInViewport();
+  await page
+    .locator(viewerLine)
+    .evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  const viewerTop = await lineTop(page, viewerLine);
+
+  await searchAndOpen(page, 'retries: 5');
+  await expect(page.locator('.viewer-path')).toHaveText('src/server.ts');
+  await page.getByRole('button', { name: 'Show changes' }).click();
+  await expect(
+    page.locator('.file[data-path="src/server.ts"] .ln[data-line="29"]').last(),
+  ).toBeInViewport();
+
+  await page.goBack();
+  await expect(page.locator('.viewer-path')).toHaveText('src/server.ts');
+  await page.goBack();
+  await expect(page.locator('.viewer-path')).toHaveText('app/models.py');
+  await expect.poll(() => lineTop(page, viewerLine)).toBe(viewerTop);
+  await page.goBack();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect.poll(() => lineTop(page, diffLine)).toBe(diffTop);
+  await page.goForward();
+  await expect(page.locator('.viewer-path')).toHaveText('app/models.py');
+  await expect.poll(() => lineTop(page, viewerLine)).toBe(viewerTop);
+});
+
+test('goes back after a jump from the file list', async ({ page }) => {
+  await openApp(page);
+  const line =
+    '.file[data-path="app/models.py"] .ln[data-side="new"][data-line="225"]';
+  await page
+    .locator(line)
+    .evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  const top = await lineTop(page, line);
+  const jump = page.locator('.drawer .file-row', { hasText: 'timers.ts' });
+  const header = fileSection(page, 'src/timers.ts').locator('.file-header');
+  await jump.click();
+  await expect(header).toBeInViewport();
+  await expect(page.locator('.file-row.active')).toContainText('timers.ts');
+  await jump.click();
+  await page.goBack();
+  await expect.poll(() => lineTop(page, line)).toBe(top);
+  await page.goForward();
+  await expect(header).toBeInViewport();
+});
+
+test('marks a file as viewed from the file viewer', async ({ page }) => {
+  await openApp(page);
+  await searchAndOpen(page, 'retries: 5');
+  const viewer = page.locator('.viewer');
+  const viewed = viewer.getByLabel('Mark src/server.ts as viewed');
+  const row = page.locator('.drawer .file-row', { hasText: 'server.ts' });
+  await expect(viewed).not.toBeChecked();
+  await viewer.locator('.viewed-toggle').click();
+  await expect(viewed).toBeChecked();
+  await expect(row).toHaveClass(/viewed/);
+  await page.keyboard.press('v');
+  await expect(viewed).not.toBeChecked();
+  await page.keyboard.press('v');
+  await page.getByRole('button', { name: 'Close file' }).click();
+  await expect(fileSection(page, 'src/server.ts')).toHaveClass(/collapsed/);
+
+  await page.locator('#file-filter').fill('format');
+  await page.locator('.other-files .file-row').first().click();
+  await expect(viewer).toBeVisible();
+  await expect(viewer.locator('.viewed-toggle')).toHaveCount(0);
+});
+
+test('shows added and removed lines in the file viewer', async ({ page }) => {
+  await openApp(page);
+  await searchAndOpen(page, 'retries: 5');
+  const viewer = page.locator('.viewer');
+  await expect(viewer.locator('.viewer-subtitle')).toContainText(
+    'Changed in this diff',
+  );
+  await expect(viewer.getByRole('img', { name: 'Modified' })).toBeVisible();
+  const line = viewer.locator('.ln[data-line="29"]');
+  await expect(line).toHaveClass(/ln-add/);
+  const removed = line.locator('xpath=preceding-sibling::*[1]');
+  await expect(removed).toHaveClass(/ln-del/);
+  await expect(removed).toContainText('retries: 3');
+  await expect(removed.locator('.gutter')).toHaveText('28');
+  await expect(viewer.locator('.ln-del')).toHaveCount(2);
+
+  const toggle = viewer.getByRole('button', { name: 'Highlight changes' });
+  await toggle.click();
+  await expect(viewer.locator('.ln-add, .ln-del')).toHaveCount(0);
+  await expect(page).toHaveURL(/plain=1/);
+  await toggle.click();
+  await expect(line).toHaveClass(/ln-add/);
+  await page.getByRole('button', { name: 'Close file' }).click();
+
+  await page
+    .getByRole('button', { name: 'More actions for src/new-feature.ts' })
+    .click();
+  await page.getByRole('menuitem', { name: 'View file' }).click();
+  await expect(viewer.locator('.viewer-subtitle')).toContainText(
+    'New in this diff',
+  );
+  await expect(viewer.locator('.ln-add')).toHaveCount(0);
+  await toggle.click();
+  await expect(viewer.locator('.ln-add')).toHaveCount(8);
+});
+
+test('keeps the same line on screen when changes are hidden in a file', async ({
+  page,
+}) => {
+  await openApp(page);
+  await searchAndOpen(page, 'function_70');
+  const target = page.locator('.viewer .ln-target');
+  await expect(target).toBeInViewport();
+  await expect(page.locator('.viewer .ln-del')).toHaveCount(2);
+  const top = await lineTop(page, '.viewer .ln-target');
+  await page.getByRole('button', { name: 'Highlight changes' }).click();
+  await expect(page.locator('.viewer .ln-del')).toHaveCount(0);
+  const after = await lineTop(page, '.viewer .ln-target');
+  expect(Math.abs(after - top)).toBeLessThanOrEqual(1);
+});
+
+test('shows changed lines of a file whose diff is not loaded', async ({
+  page,
+}) => {
+  await openApp(page);
+  await searchAndOpen(page, 'pkg-100@');
+  const target = page.locator('.viewer .ln-target');
+  await expect(target).toContainText('pkg-100@');
+  await expect(target).toHaveClass(/ln-add/);
+  await expect(target).toBeInViewport();
+  await expect(fileSection(page, 'pnpm-lock.yaml')).toContainText(
+    'Generated file',
+  );
+});
+
+test('reveals the current file in the file list', async ({ page }) => {
+  await openApp(page);
+  const list = page.locator('.drawer');
+  const active = list.locator('.file-row.active');
+  const folder = list.getByRole('button', { name: 'src', exact: true });
+  await folder.click();
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await page.evaluate(() =>
+    window.scrollTo({ top: document.documentElement.scrollHeight }),
+  );
+  await expect(active).toContainText('timers.ts');
+  await expect(active).toBeInViewport({ ratio: 1 });
+  await expect(folder).toHaveAttribute('aria-expanded', 'true');
+
+  await folder.click();
+  await expect(folder).toHaveAttribute('aria-expanded', 'false');
+  await expect(active).toHaveCount(0);
+
+  await searchAndOpen(page, 'function_70');
+  await expect(active).toContainText('models.py');
+  await expect(active).toBeInViewport({ ratio: 1 });
+  await searchAndOpen(page, 'toFixed');
+  await expect(active).toHaveCount(0);
+});
+
+test('shows a file in the file list from its menu', async ({ page }) => {
+  await openApp(page);
+  const row = page.locator('.drawer .file-row', { hasText: 'windows.txt' });
+  await expect(row).not.toBeInViewport();
+  await page.locator('#file-filter').fill('README');
+  await page
+    .getByRole('button', { name: 'More actions for src/windows.txt' })
+    .click();
+  await page.getByRole('menuitem', { name: 'Show in file list' }).click();
+  await expect(page.locator('#file-filter')).toHaveValue('');
+  await expect(row).toBeInViewport({ ratio: 1 });
+  await expect(row).toBeFocused();
+});
+
+test('finds files by name with a preview', async ({ page }) => {
+  await openApp(page);
+  await page.keyboard.press('Control+p');
+  const input = page.getByRole('searchbox', { name: 'Find a file by name' });
+  const rows = page.locator('.file-result');
+  await expect(rows.first()).toContainText('models.py');
+  await expect(rows.first().locator('.stat-add')).toHaveText('+4');
+  await expect(page.locator('.preview .ln').first()).toContainText(
+    'def helper',
+  );
+  await expect(page.locator('.preview .ln-target')).toHaveCount(0);
+  await expect(rows.filter({ hasText: '.gitignore' })).toHaveCount(1);
+
+  await input.fill('utfmt');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator('mark')).toHaveText(['f', 'm', 't', 'ut']);
+  await expect(page.locator('.preview-title')).toHaveText(
+    'src/utils/format.ts',
+  );
+  await input.press('Enter');
+  await expect(page.locator('.search-overlay')).toHaveCount(0);
+  await expect(page.locator('.viewer-path')).toHaveText('src/utils/format.ts');
+
+  await page.keyboard.press('Control+p');
+  await input.fill('timers');
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator('.search-spinner')).toHaveCount(0);
+  await input.press('ArrowDown');
+  await input.press('ArrowUp');
+  await input.press('Enter');
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(
+    fileSection(page, 'src/timers.ts').locator('.file-header'),
+  ).toBeInViewport();
+  await page.goBack();
+  await expect(page.locator('.viewer-path')).toHaveText('src/utils/format.ts');
+  await page.goBack();
+  await expect(page.locator('.viewer')).toHaveCount(0);
 });

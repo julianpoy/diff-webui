@@ -103,6 +103,7 @@ export const diffResponseSchema = z.object({
   layers: z.array(layerSchema),
   base: baseInfoSchema.nullable(),
   headSha: z.string().nullable(),
+  oldRev: z.string().nullable(),
   files: z.array(diffFileSchema),
   palette: z.array(paletteEntrySchema),
   hunkStaging: z.enum(['stage', 'unstage']).nullable(),
@@ -188,6 +189,8 @@ export const worktreeSchema = z.object({
   missing: z.boolean(),
   isMain: z.boolean(),
   changes: z.number().nullable(),
+  unmerged: z.number().nullable(),
+  committedAt: z.number().nullable(),
 });
 export type Worktree = z.infer<typeof worktreeSchema>;
 

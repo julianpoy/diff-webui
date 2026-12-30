@@ -42,6 +42,10 @@ export interface DiffActions {
   mergePalette: (palette: PaletteEntry[]) => void;
   loadFile: (file: DiffFile) => Promise<void>;
   toggleViewed: (file: DiffFile) => void;
+  oldRev: string | null;
+  viewFile: (path: string) => void;
+  viewPrevious: (file: DiffFile) => void;
+  showInList: (path: string) => void;
   showSinceViewed: (file: DiffFile, show: boolean) => Promise<void>;
   toggleCollapsed: (file: DiffFile) => void;
   stageFile: (file: DiffFile, action: 'stage' | 'unstage') => Promise<void>;

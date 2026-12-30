@@ -3,6 +3,7 @@ import {
   Diff,
   FilePen,
   FolderTree,
+  Highlighter,
   History,
   Menu as MenuIcon,
   Search,
@@ -22,30 +23,53 @@ import {
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
-import type { HistoryCommit, Segment } from '../../shared/schema.ts';
+import type {
+  DiffFile,
+  DiffLine,
+  FileStatus,
+  HistoryCommit,
+  Hunk,
+  Segment,
+} from '../../shared/schema.ts';
+import { stagedRev } from '../../shared/layers.ts';
 import { matcher, type Range } from '../../shared/search.ts';
 import { api, ApiError, type ViewParams } from '../api.ts';
 import { copyText } from '../clipboard.ts';
 import { atFileLevel, useDiffActions } from '../diffContext.ts';
+import { changesFit, fileChanges, noChanges } from '../fileChanges.ts';
 import { sameMatch, textMatches, type FindMatch } from '../find.ts';
 import { lineOf, useLineDrag } from '../lineDrag.ts';
 import { selectionFor } from '../lineSelection.ts';
+import { keepLine, restoreLine, type LinePosition } from '../scrollAnchor.ts';
 import {
   commentAnchor,
   type ReviewComment,
   type SnippetLine,
 } from '../state/review.ts';
+import { isTyping } from '../typing.ts';
 import { AddButton, hoverHandlers } from './AddButton.tsx';
 import { Code } from './Code.tsx';
 import { CommentThread } from './Comments.tsx';
+import type { ViewedState } from './FileDiff.tsx';
 import { FindBar } from './FindBar.tsx';
 import { HistoryPanel } from './HistoryPanel.tsx';
 import { selectedText } from './SelectionBar.tsx';
+import { StatusIcon } from './StatusIcon.tsx';
 import { toast } from './Toasts.tsx';
+import { ViewedToggle } from './ViewedToggle.tsx';
 
 const chunkSize = 2000;
 const maxLines = 20000;
 const blockSize = 400;
+const emptyHunks: Hunk[] = [];
+const changeLabels: Record<FileStatus, string> = {
+  added: 'New',
+  untracked: 'New',
+  deleted: 'Deleted',
+  modified: 'Changed',
+  renamed: 'Renamed',
+  copied: 'Copied',
+};
 const imageExtensions = new Set([
   'png',
   'jpg',
@@ -166,6 +190,46 @@ function useWholeFile(
   return state.key === key ? state : emptyLines(key);
 }
 
+function useDiffHunks(view: ViewParams, file: DiffFile | null): Hunk[] {
+  const { mergePalette } = useDiffActions();
+  const [loaded, setLoaded] = useState<{ key: string; hunks: Hunk[] } | null>(
+    null,
+  );
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const path = file?.path ?? '';
+  const oldPath = file?.oldPath ?? null;
+  const key =
+    file?.deferred && !file.tooLarge
+      ? `${viewSignature(view)}|${path}|${file.hash}`
+      : '';
+
+  useEffect(() => {
+    if (!key) return;
+    let cancelled = false;
+    api
+      .file(viewRef.current, path, oldPath)
+      .then((response) => {
+        if (cancelled) return;
+        mergePalette(response.palette);
+        keepLine(() =>
+          flushSync(() =>
+            setLoaded({ key, hunks: response.file?.hunks ?? [] }),
+          ),
+        );
+      })
+      .catch((error) => {
+        if (!cancelled) toast(errorText(error), 'error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key, path, oldPath, mergePalette]);
+
+  if (key) return loaded?.key === key ? loaded.hunks : emptyHunks;
+  return file?.hunks ?? emptyHunks;
+}
+
 interface ViewerLineProps {
   number: number;
   segs: Segment[];
@@ -175,6 +239,8 @@ interface ViewerLineProps {
   commented: boolean;
   target: boolean;
   selectionEnd: boolean;
+  canComment: boolean;
+  added: boolean;
 }
 
 const ViewerLine = memo(function ViewerLine({
@@ -186,11 +252,13 @@ const ViewerLine = memo(function ViewerLine({
   commented,
   target,
   selectionEnd,
+  canComment,
+  added,
 }: ViewerLineProps) {
   const [hover, setHover] = useState(false);
   return (
     <div
-      className={`ln ln-ctx${selected ? ' ln-selected' : ''}${target ? ' ln-target' : ''}`}
+      className={`ln ${added ? 'ln-add' : 'ln-ctx'}${selected ? ' ln-selected' : ''}${target ? ' ln-target' : ''}`}
       data-side="new"
       data-line={number}
       {...hoverHandlers(setHover)}
@@ -200,16 +268,36 @@ const ViewerLine = memo(function ViewerLine({
         data-gutter=""
       >
         {number}
-        {selectionEnd || hover ? <AddButton selection={selectionEnd} /> : null}
+        {canComment && (selectionEnd || hover) ? (
+          <AddButton selection={selectionEnd} />
+        ) : null}
       </span>
       <span className="marker" aria-hidden="true">
-        {' '}
+        {added ? '+' : ' '}
       </span>
       <span className="code">
         <Code segs={segs} marks={marks} current={current} />
       </span>
     </div>
   );
+});
+
+const RemovedLines = memo(function RemovedLines({
+  lines,
+}: {
+  lines: DiffLine[];
+}) {
+  return lines.map((line) => (
+    <div key={line.oldNo} className="ln ln-del ln-removed">
+      <span className="gutter">{line.oldNo}</span>
+      <span className="marker" aria-hidden="true">
+        -
+      </span>
+      <span className="code">
+        <Code segs={line.segs} />
+      </span>
+    </div>
+  ));
 });
 
 function digitsStyle(last: number): CSSProperties {
@@ -231,10 +319,16 @@ export interface ViewerFindRequest {
 interface FileViewerProps {
   path: string;
   line: number | null;
+  position: LinePosition | null;
   rev: ViewerRev | null;
+  hasCurrent: boolean;
   onOpenVersion: (commit: HistoryCommit | null) => void;
   view: ViewParams;
-  inDiff: boolean;
+  diffFile: DiffFile | null;
+  fullDiff: DiffFile | null;
+  plain: boolean;
+  onPlain: (plain: boolean) => void;
+  viewedState: ViewedState;
   isWide: boolean;
   active: boolean;
   comments: ReviewComment[];
@@ -247,9 +341,10 @@ interface FileViewerProps {
 }
 
 export function FileViewer(props: FileViewerProps) {
-  const { path, view, active, onClose } = props;
+  const { path, view, active, diffFile, onClose } = props;
   const actions = useDiffActions();
   const sha = props.rev?.sha ?? null;
+  const staged = sha === stagedRev;
   const file = useWholeFile(view, path, sha, props.onLang);
   const [historyOpen, setHistoryOpen] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
@@ -260,11 +355,23 @@ export function FileViewer(props: FileViewerProps) {
   const deferredQuery = useDeferredValue(query);
   const [target, setTarget] = useState<number | null>(props.line);
   const scrolledFor = useRef<string | null>(null);
+  const restored = useRef<LinePosition | null>(null);
 
   const texts = useMemo(
     () => file.lines.map((segs) => segs.map((segment) => segment[0]).join('')),
     [file.lines],
   );
+  const hunks = useDiffHunks(view, props.fullDiff);
+  const showChanges = hunks.length > 0 && !props.plain && !file.error;
+  const changes = useMemo(() => {
+    if (!showChanges || (texts.length === 0 && !file.done)) return noChanges;
+    const next = fileChanges(hunks);
+    return changesFit(next, texts) ? next : noChanges;
+  }, [showChanges, hunks, texts, file.done]);
+  const removedAtEnd =
+    file.done && file.lines.length === file.total
+      ? changes.removed.get(file.total + 1)
+      : undefined;
   const matches = useMemo(
     () => (findOpen ? textMatches(path, texts, file.first, deferredQuery) : []),
     [findOpen, path, texts, file.first, deferredQuery],
@@ -295,8 +402,18 @@ export function FileViewer(props: FileViewerProps) {
     scrolledFor.current = null;
   }, [path, props.line]);
 
+  const { position } = props;
   useLayoutEffect(() => {
     const key = `${path}:${props.line ?? 0}`;
+    if (position && restored.current !== position) {
+      if (restoreLine(position)) {
+        restored.current = position;
+        scrolledFor.current = key;
+        return;
+      }
+      if (!file.done) return;
+      restored.current = position;
+    }
     if (scrolledFor.current === key) return;
     if (props.line === null) {
       if (file.lines.length > 0) {
@@ -308,7 +425,7 @@ export function FileViewer(props: FileViewerProps) {
     if (file.lines.length < props.line && !file.done) return;
     if (scrollToLine(Math.min(props.line, file.lines.length), false))
       scrolledFor.current = key;
-  }, [path, props.line, file.lines.length, file.done, scrollToLine]);
+  }, [path, props.line, position, file.lines.length, file.done, scrollToLine]);
 
   const anchor = useRef<FindMatch | null>(null);
 
@@ -434,15 +551,11 @@ export function FileViewer(props: FileViewerProps) {
   }, [request, openFind]);
 
   const hasSelection = actions.selection?.origin === 'viewer';
-  const { clearSelection } = actions;
+  const { clearSelection, toggleViewed } = actions;
 
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      const typing =
-        event.target instanceof HTMLElement &&
-        (event.target.isContentEditable ||
-          ['INPUT', 'TEXTAREA', 'SELECT'].includes(event.target.tagName));
       const command = (event.metaKey || event.ctrlKey) && !event.altKey;
       const letter = event.key.toLowerCase();
       if (command && !event.shiftKey && letter === 'f') {
@@ -456,8 +569,15 @@ export function FileViewer(props: FileViewerProps) {
         else if (!event.shiftKey) openFind(selectedText());
         return;
       }
-      if (typing || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (
+        isTyping(event.target) ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.altKey
+      )
+        return;
       if (event.key === '/') openFind(selectedText());
+      else if (event.key === 'v' && diffFile) toggleViewed(diffFile);
       else if (event.key === 'n' && findOpen && query) step(1);
       else if (event.key === 'N' && findOpen && query) step(-1);
       else if (event.key === 'Escape') {
@@ -479,6 +599,8 @@ export function FileViewer(props: FileViewerProps) {
     onClose,
     hasSelection,
     clearSelection,
+    diffFile,
+    toggleViewed,
   ]);
 
   const composer =
@@ -538,10 +660,21 @@ export function FileViewer(props: FileViewerProps) {
       .map((text) => ({ marker: ' ', text }));
 
   const [dir, name] = splitPath(path);
-  const last = file.first + file.lines.length - 1;
+  const last = Math.max(
+    file.first + file.lines.length - 1,
+    ...[...changes.removed.values()].map((lines) => lines.at(-1)?.oldNo ?? 0),
+  );
   const blocks: number[] = [];
   for (let index = 0; index < file.lines.length; index += blockSize)
     blocks.push(index);
+
+  const rowsIn = (offset: number) => {
+    const count = Math.min(blockSize, file.lines.length - offset);
+    let rows = count;
+    for (let index = 1; index <= count; index++)
+      rows += changes.removed.get(file.first + offset + index - 1)?.length ?? 0;
+    return rows;
+  };
 
   let body: ReactNode;
   if (isImagePath(path)) {
@@ -552,7 +685,7 @@ export function FileViewer(props: FileViewerProps) {
     );
   } else if (file.error) {
     body = <div className="file-notice viewer-notice">{file.error}</div>;
-  } else if (file.lines.length === 0) {
+  } else if (file.lines.length === 0 && !removedAtEnd) {
     body = (
       <div className="file-notice viewer-notice">
         {file.done ? 'Empty file.' : 'Loading…'}
@@ -561,11 +694,11 @@ export function FileViewer(props: FileViewerProps) {
   } else {
     body = (
       <div
-        className="hunks viewer-lines"
+        className={`hunks viewer-lines${staged ? ' read-only' : ''}`}
         style={digitsStyle(last)}
         onClick={(event) => {
           const element = event.target;
-          if (!(element instanceof Element)) return;
+          if (staged || !(element instanceof Element)) return;
           const add = element.closest('[data-line-add]');
           const addPoint = add ? lineOf(add) : null;
           if (addPoint) {
@@ -578,16 +711,16 @@ export function FileViewer(props: FileViewerProps) {
           if (point)
             actions.pickLine({ path, ...point, origin: 'viewer' }, 'tap');
         }}
-        onPointerDown={drag.onPointerDown}
-        onMouseDown={drag.onMouseDown}
+        onPointerDown={staged ? undefined : drag.onPointerDown}
+        onMouseDown={staged ? undefined : drag.onMouseDown}
       >
         <div className="hunks-inner">
           {blocks.map((offset) => (
             <div
-              key={offset}
+              key={`${offset}:${changes === noChanges}`}
               className="viewer-block"
               style={{
-                containIntrinsicSize: `auto calc(${Math.min(blockSize, file.lines.length - offset)} * var(--code-size) * var(--code-line))`,
+                containIntrinsicSize: `auto calc(${rowsIn(offset)} * var(--code-size) * var(--code-line))`,
               }}
             >
               {file.lines
@@ -598,12 +731,16 @@ export function FileViewer(props: FileViewerProps) {
                   const threads = byAnchor.get(number);
                   const composerHere = composer?.end === number;
                   const text = texts[offset + index] ?? '';
+                  const added = changes.added.get(number);
+                  const removed = changes.removed.get(number);
                   const marks = find ? find.ranges(text) : [];
                   return (
                     <Fragment key={number}>
+                      {removed ? <RemovedLines lines={removed} /> : null}
                       <ViewerLine
                         number={number}
-                        segs={segs}
+                        segs={added ?? segs}
+                        added={added !== undefined}
                         marks={marks.length ? marks : null}
                         current={current?.line === number ? current.start : -1}
                         selected={Boolean(
@@ -620,6 +757,7 @@ export function FileViewer(props: FileViewerProps) {
                           selection &&
                           selection.end === number,
                         )}
+                        canComment={!staged}
                       />
                       {threads || composerHere ? (
                         <div className="ln-thread" key={anchorKey}>
@@ -640,6 +778,7 @@ export function FileViewer(props: FileViewerProps) {
                 })}
             </div>
           ))}
+          {removedAtEnd ? <RemovedLines lines={removedAtEnd} /> : null}
         </div>
       </div>
     );
@@ -657,7 +796,7 @@ export function FileViewer(props: FileViewerProps) {
             <button type="button" className="button" onClick={onClose}>
               <X size={16} /> Close file
             </button>
-            {props.inDiff ? (
+            {diffFile ? (
               <button
                 type="button"
                 className="button"
@@ -666,7 +805,10 @@ export function FileViewer(props: FileViewerProps) {
                 <Diff size={16} /> Show changes
               </button>
             ) : null}
-            {sha ? (
+            {diffFile ? (
+              <ViewedToggle file={diffFile} viewedState={props.viewedState} />
+            ) : null}
+            {sha && props.hasCurrent ? (
               <button
                 type="button"
                 className="button"
@@ -678,19 +820,36 @@ export function FileViewer(props: FileViewerProps) {
           </div>
           <div className="viewer-title" title={path}>
             <span className="viewer-path">
+              {diffFile ? <StatusIcon status={diffFile.status} /> : null}
               {dir ? <span className="path-dir">{dir}</span> : null}
               <span className="path-name">{name}</span>
             </span>
             <span className="viewer-subtitle">
-              {sha
-                ? `At commit ${sha.slice(0, 7)}`
-                : props.inDiff
-                  ? 'Changed in this diff'
-                  : 'Not in this diff'}
+              {staged
+                ? 'Staged version, read only'
+                : sha
+                  ? `At commit ${sha.slice(0, 7)}`
+                  : diffFile
+                    ? `${changeLabels[diffFile.status]} in this diff`
+                    : 'Not in this diff'}
               {file.total > 0 ? ` · ${file.total.toLocaleString()} lines` : ''}
             </span>
           </div>
           <div className="viewer-tools">
+            {hunks.length > 0 && !isImagePath(path) ? (
+              <button
+                type="button"
+                className={`icon-button${props.plain ? '' : ' on'}`}
+                aria-label="Highlight changes"
+                title="Highlight changes"
+                aria-pressed={!props.plain}
+                onClick={() =>
+                  keepLine(() => flushSync(() => props.onPlain(!props.plain)))
+                }
+              >
+                <Highlighter size={20} />
+              </button>
+            ) : null}
             <button
               type="button"
               className="icon-button"
@@ -800,7 +959,7 @@ export function FileViewer(props: FileViewerProps) {
 interface FilePreviewProps {
   view: ViewParams;
   path: string;
-  line: number;
+  line: number | null;
   query: string;
 }
 
@@ -811,20 +970,22 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
   const { mergePalette } = useDiffActions();
   const [state, setState] = useState<FileLines | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const key = `${viewSignature(view)}|${path}|${line}`;
+  const key = `${viewSignature(view)}|${path}|${line ?? ''}`;
+  const image = isImagePath(path);
   const viewRef = useRef(view);
   viewRef.current = view;
 
   useEffect(() => {
+    if (image) return;
     const controller = new AbortController();
-    const start = Math.max(1, line - previewBefore);
+    const start = Math.max(1, (line ?? 1) - previewBefore);
     const timer = window.setTimeout(() => {
       api
         .lines(
           viewRef.current,
           path,
           start,
-          line + previewAfter,
+          (line ?? 1) + previewAfter,
           controller.signal,
         )
         .then((response) => {
@@ -847,12 +1008,16 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [key, path, line, mergePalette]);
+  }, [key, path, line, image, mergePalette]);
 
   const shown = state && state.key === key ? state : null;
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
+    if (line === null) {
+      body?.scrollTo({ top: 0 });
+      return;
+    }
     const row = body?.querySelector(`.ln[data-line="${line}"]`);
     if (!body || !(row instanceof HTMLElement)) return;
     body.scrollTop = row.offsetTop - body.clientHeight / 3;
@@ -860,6 +1025,15 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
 
   const find = useMemo(() => matcher(query), [query]);
 
+  if (image) {
+    return (
+      <div className="preview">
+        <div className="viewer-image checker">
+          <img src={api.blobUrl(view, path, 'new', 'viewer')} alt={path} />
+        </div>
+      </div>
+    );
+  }
   if (!shown) {
     return (
       <div className="preview" aria-hidden="true">
@@ -877,7 +1051,7 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
   const last = shown.first + shown.lines.length - 1;
   return (
     <div className="preview" ref={bodyRef}>
-      <div className="hunks viewer-lines" style={digitsStyle(last)}>
+      <div className="hunks viewer-lines read-only" style={digitsStyle(last)}>
         <div className="hunks-inner">
           {shown.lines.map((segs, index) => {
             const number = shown.first + index;
@@ -894,6 +1068,8 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
                 commented={false}
                 target={number === line}
                 selectionEnd={false}
+                canComment={false}
+                added={false}
               />
             );
           })}

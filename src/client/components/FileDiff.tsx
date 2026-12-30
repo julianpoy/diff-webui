@@ -4,24 +4,24 @@ import {
   ChevronsDownUp,
   Copy,
   Ellipsis,
+  FileClock,
   FileMinus,
   FilePlus,
+  FileText,
+  FoldVertical,
+  ListTree,
   MessageSquarePlus,
   Minus,
   Plus,
+  UnfoldVertical,
 } from 'lucide-react';
-import {
-  memo,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from 'react';
+import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type { DiffFile } from '../../shared/schema.ts';
 import { api } from '../api.ts';
 import { copyText } from '../clipboard.ts';
 import { atFileLevel, useDiffActions } from '../diffContext.ts';
+import { captureAnchor, restoreAnchor } from '../scrollAnchor.ts';
 import type { ReviewComment } from '../state/review.ts';
 import { useShowBothNumbers, useSplitView } from '../state/settings.ts';
 import { HunkList } from './HunkList.tsx';
@@ -29,6 +29,7 @@ import { Menu, useMenu, type MenuEntry } from './Menu.tsx';
 import { StatusIcon, statusLabel } from './StatusIcon.tsx';
 import { toast } from './Toasts.tsx';
 import { CommentThread } from './Comments.tsx';
+import { ViewedToggle } from './ViewedToggle.tsx';
 
 export type ViewedState = 'viewed' | 'changed' | 'none';
 
@@ -264,13 +265,20 @@ function ChangedBanner({
   );
 }
 
+type FileBodyProps = Omit<FileDiffProps, 'collapsed' | 'deferBody'> & {
+  whole: boolean;
+  onWhole: (whole: boolean) => void;
+};
+
 function FileBody({
   file,
   viewedState,
   canShowNew,
   loadingNew,
   comments,
-}: Omit<FileDiffProps, 'collapsed' | 'deferBody'>) {
+  whole,
+  onWhole,
+}: FileBodyProps) {
   const actions = useDiffActions();
   const showBoth = useShowBothNumbers();
   const split = useSplitView();
@@ -322,6 +330,8 @@ function FileBody({
             comments={comments}
             showBoth={showBoth}
             split={split}
+            whole={whole}
+            onWhole={onWhole}
           />
         ) : null}
       </>
@@ -346,6 +356,8 @@ function FileBody({
         comments={comments}
         showBoth={showBoth}
         split={split}
+        whole={whole}
+        onWhole={onWhole}
       />
     );
   }
@@ -397,9 +409,63 @@ export const FileDiff = memo(function FileDiff({
 }: FileDiffProps) {
   const actions = useDiffActions();
   const menu = useMenu();
+  const [whole, setWhole] = useState(false);
   const commentCount = comments.length;
 
-  const items: MenuEntry[] = [
+  const items: MenuEntry[] = [];
+  if (file.status !== 'deleted' && !file.submodule) {
+    items.push({
+      key: 'view-file',
+      label: 'View file',
+      icon: <FileText size={16} />,
+      onSelect: () => actions.viewFile(file.path),
+    });
+  }
+  if (
+    file.status !== 'added' &&
+    file.status !== 'untracked' &&
+    !file.submodule &&
+    actions.oldRev
+  ) {
+    items.push({
+      key: 'view-previous',
+      label: 'View previous version',
+      icon: <FileClock size={16} />,
+      onSelect: () => actions.viewPrevious(file),
+    });
+  }
+  if (
+    file.hunks.length > 0 &&
+    ['modified', 'renamed', 'copied'].includes(file.status)
+  ) {
+    items.push({
+      key: 'whole-file',
+      label: whole && !collapsed ? 'Show only changes' : 'Show whole file',
+      icon:
+        whole && !collapsed ? (
+          <FoldVertical size={16} />
+        ) : (
+          <UnfoldVertical size={16} />
+        ),
+      onSelect: () => {
+        if (collapsed) {
+          actions.toggleCollapsed(file);
+          setWhole(true);
+          return;
+        }
+        const anchor = captureAnchor();
+        flushSync(() => setWhole(!whole));
+        restoreAnchor(anchor);
+      },
+    });
+  }
+  items.push(
+    {
+      key: 'show-in-list',
+      label: 'Show in file list',
+      icon: <ListTree size={16} />,
+      onSelect: () => actions.showInList(file.path),
+    },
     {
       key: 'copy-path',
       label: 'Copy path',
@@ -437,7 +503,7 @@ export const FileDiff = memo(function FileDiff({
       icon: <ChevronsDownUp size={16} />,
       onSelect: () => actions.toggleCollapsed(file),
     },
-  ];
+  );
   if (actions.allowStaging && (file.canStage || file.canUnstage)) {
     items.push('separator');
     if (file.canStage) {
@@ -457,8 +523,6 @@ export const FileDiff = memo(function FileDiff({
       });
     }
   }
-
-  const stop = (event: MouseEvent) => event.stopPropagation();
 
   return (
     <section
@@ -510,16 +574,7 @@ export const FileDiff = memo(function FileDiff({
         >
           <Ellipsis size={18} />
         </button>
-        <label className="viewed-toggle" onClick={stop}>
-          <input
-            type="checkbox"
-            checked={viewedState === 'viewed'}
-            onChange={() => actions.toggleViewed(file)}
-            aria-label={`Mark ${file.path} as viewed`}
-          />
-          <span className="viewed-box" aria-hidden="true" />
-          <span className="viewed-label">Viewed</span>
-        </label>
+        <ViewedToggle file={file} viewedState={viewedState} />
       </div>
       <Menu
         anchor={menu.anchor}
@@ -540,6 +595,8 @@ export const FileDiff = memo(function FileDiff({
           canShowNew={canShowNew}
           loadingNew={loadingNew}
           comments={comments}
+          whole={whole}
+          onWhole={setWhole}
         />
       )}
     </section>
