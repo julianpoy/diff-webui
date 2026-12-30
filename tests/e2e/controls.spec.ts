@@ -382,6 +382,37 @@ test('numbers comments and keeps counting after a clear', async ({ page }) => {
   await expect(id).toHaveText('C1');
 });
 
+test('searches the comments in the review', async ({ page }) => {
+  await openApp(page);
+  await commentOnLine(page, 'src/server.ts', 12, 'Drop the status code.');
+  await commentOnLine(page, 'app/models.py', 45, 'Why add here?');
+  await page.getByRole('button', { name: /^Review/ }).click();
+  const dialog = page.getByRole('dialog', { name: 'Review' });
+  const search = dialog.getByRole('searchbox', { name: 'Search comments' });
+  const ids = dialog.locator('.comment-id');
+  await search.fill('status');
+  await expect(ids).toHaveText('C1');
+  await expect(dialog.locator('.review-body mark')).toHaveText('status');
+  await search.fill('helper');
+  await expect(ids).toHaveText('C2');
+  await expect(dialog.locator('.review-code mark')).toHaveText('helper');
+  await search.fill('nothing');
+  await expect(dialog).toContainText('No comments match.');
+  await search.press('Escape');
+  await expect(search).toHaveValue('');
+  await expect(ids).toHaveCount(2);
+  await search.fill('c2');
+  await expect(ids).toHaveText('C2');
+  await search.press('Enter');
+  await expect(dialog).toHaveCount(0);
+  await expect(
+    fileSection(page, 'app/models.py').locator('.comment-card'),
+  ).toBeInViewport();
+  await page.getByRole('button', { name: /^Review/ }).click();
+  await expect(search).toHaveValue('');
+  await expect(ids).toHaveCount(2);
+});
+
 test('steps between files with the floating buttons', async ({ page }) => {
   await openApp(page);
   const offset = Math.round(await headerOffset(page));

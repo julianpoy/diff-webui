@@ -7,9 +7,11 @@ import {
   Share2,
   Sun,
   Trash2,
+  X,
 } from 'lucide-react';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { copyText } from '../clipboard.ts';
+import { searchComments, type FoundComment } from '../commentSearch.ts';
 import {
   defaultInstructions,
   resolveInstructions,
@@ -26,6 +28,7 @@ import {
   type ReviewComment,
 } from '../state/review.ts';
 import { updateSettings, useSettings } from '../state/settings.ts';
+import { Marked } from './SearchPanel.tsx';
 import { Sheet } from './Sheet.tsx';
 import { toast } from './Toasts.tsx';
 
@@ -317,15 +320,21 @@ export function ReviewSheet({
 }: ReviewSheetProps) {
   const [preview, setPreview] = useState(false);
   const settings = useSettings();
+  const [query, setQuery] = useState('');
   const grouped = useMemo(() => {
-    const map = new Map<string, ReviewComment[]>();
-    for (const comment of review.comments) {
-      const list = map.get(comment.path) ?? [];
-      list.push(comment);
-      map.set(comment.path, list);
+    const map = new Map<string, FoundComment[]>();
+    for (const found of searchComments(review.comments, query)) {
+      const { path } = found.comment;
+      const list = map.get(path) ?? [];
+      list.push(found);
+      map.set(path, list);
     }
     return [...map.entries()];
-  }, [review.comments]);
+  }, [review.comments, query]);
+
+  useEffect(() => {
+    if (!open) setQuery('');
+  }, [open]);
   const canShare = typeof navigator.share === 'function';
   const empty = review.comments.length === 0 && !review.summary.trim();
 
@@ -452,8 +461,46 @@ export function ReviewSheet({
           </button>
         </div>
       </div>
+      {!preview && review.comments.length > 0 ? (
+        <div className="filter-box review-search">
+          <Search size={14} />
+          <input
+            type="search"
+            value={query}
+            placeholder="Search comments, or IDs like C4, C7"
+            aria-label="Search comments"
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              const first = grouped[0]?.[1][0];
+              if (event.key === 'Enter' && first) {
+                event.preventDefault();
+                onJump(first.comment);
+              } else if (event.key === 'Escape' && query) {
+                event.stopPropagation();
+                setQuery('');
+              }
+            }}
+          />
+          {query ? (
+            <button
+              type="button"
+              className="icon-button small"
+              aria-label="Clear search"
+              onClick={() => setQuery('')}
+            >
+              <X size={14} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {preview ? (
         <pre className="review-preview">{markdown}</pre>
+      ) : review.comments.length > 0 && grouped.length === 0 ? (
+        <p className="muted review-empty">No comments match.</p>
       ) : grouped.length === 0 ? (
         <>
           <p className="muted review-empty">
@@ -485,7 +532,7 @@ export function ReviewSheet({
                 )}
               </h3>
               <ul>
-                {comments.map((comment) => (
+                {comments.map(({ comment, ranges, code }) => (
                   <li key={comment.id}>
                     <button
                       type="button"
@@ -505,7 +552,16 @@ export function ReviewSheet({
                       {outdated.has(comment.id) ? (
                         <span className="badge outdated-badge">outdated</span>
                       ) : null}
-                      <span className="review-body">{comment.body}</span>
+                      <span className="review-text">
+                        <span className="review-body">
+                          <Marked text={comment.body} ranges={ranges} />
+                        </span>
+                        {code ? (
+                          <span className="review-code">
+                            <Marked text={code.text} ranges={code.ranges} />
+                          </span>
+                        ) : null}
+                      </span>
                     </button>
                   </li>
                 ))}

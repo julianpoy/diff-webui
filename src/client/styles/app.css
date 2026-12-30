@@ -2752,6 +2752,27 @@ kbd {
   line-height: 1.6;
 }
 
+.review-search {
+  margin-bottom: 10px;
+}
+
+.review-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.review-code {
+  overflow: hidden;
+  color: var(--fg-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .review-body {
   display: -webkit-box;
   overflow: hidden;
