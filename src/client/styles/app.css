@@ -3248,6 +3248,37 @@ mark.find-hit.find-current {
   }
 }
 
+.file-result {
+  align-items: center;
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+.file-result svg {
+  flex: none;
+}
+
+.file-result-path {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+  min-width: 0;
+  white-space: nowrap;
+}
+
+.file-result-path .path-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.file-result-path .path-dir {
+  flex: 1 100000;
+  overflow: hidden;
+  color: var(--fg-muted);
+  text-overflow: ellipsis;
+}
+
 .result-line {
   flex: none;
   min-width: 3ch;

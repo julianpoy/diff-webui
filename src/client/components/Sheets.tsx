@@ -263,7 +263,7 @@ export function SettingsSheet({
               <kbd>Space</kbd> <kbd>s</kbd> <kbd>f</kbd> or <kbd>Ctrl</kbd>{' '}
               <kbd>P</kbd>
             </dt>
-            <dd>Find a file by name</dd>
+            <dd>Find a file in the repo by name</dd>
             <dt>
               <kbd>Space</kbd> <kbd>t</kbd> or <kbd>Ctrl</kbd> <kbd>Shift</kbd>{' '}
               <kbd>E</kbd>

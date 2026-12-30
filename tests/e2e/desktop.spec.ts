@@ -308,7 +308,7 @@ test('finds in the diff with the keyboard', async ({ page }) => {
   await expect(input).toHaveValue('retries');
 });
 
-test('opens repo search with space s g and the filter with space s f', async ({
+test('opens repo search with space s g and the file finder with space s f', async ({
   page,
 }) => {
   await openApp(page);
@@ -345,7 +345,9 @@ test('opens repo search with space s g and the filter with space s f', async ({
   await page.keyboard.press(' ');
   await page.keyboard.press('s');
   await page.keyboard.press('f');
-  await expect(page.locator('#file-filter')).toBeFocused();
+  await expect(
+    page.getByRole('searchbox', { name: 'Find a file by name' }),
+  ).toBeFocused();
 });
 
 test('shows no comment button in the search preview', async ({ page }) => {
@@ -500,7 +502,10 @@ test('offers regular shortcuts next to the vim ones', async ({ page }) => {
   ).toBeFocused();
   await page.keyboard.press('Escape');
   await page.keyboard.press('ControlOrMeta+p');
-  await expect(page.locator('#file-filter')).toBeFocused();
+  await expect(
+    page.getByRole('searchbox', { name: 'Find a file by name' }),
+  ).toBeFocused();
+  await page.keyboard.press('Escape');
   await focusPage(page);
   const active = page.locator('.drawer .file-row.active');
   await page.keyboard.press('Alt+ArrowDown');
@@ -751,4 +756,44 @@ test('shows a file in the file list from its menu', async ({ page }) => {
   await expect(page.locator('#file-filter')).toHaveValue('');
   await expect(row).toBeInViewport({ ratio: 1 });
   await expect(row).toBeFocused();
+});
+
+test('finds files by name with a preview', async ({ page }) => {
+  await openApp(page);
+  await page.keyboard.press('Control+p');
+  const input = page.getByRole('searchbox', { name: 'Find a file by name' });
+  const rows = page.locator('.file-result');
+  await expect(rows.first()).toContainText('models.py');
+  await expect(rows.first().locator('.stat-add')).toHaveText('+4');
+  await expect(page.locator('.preview .ln').first()).toContainText(
+    'def helper',
+  );
+  await expect(page.locator('.preview .ln-target')).toHaveCount(0);
+  await expect(rows.filter({ hasText: '.gitignore' })).toHaveCount(1);
+
+  await input.fill('utfmt');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.locator('mark')).toHaveText(['f', 'm', 't', 'ut']);
+  await expect(page.locator('.preview-title')).toHaveText(
+    'src/utils/format.ts',
+  );
+  await input.press('Enter');
+  await expect(page.locator('.search-overlay')).toHaveCount(0);
+  await expect(page.locator('.viewer-path')).toHaveText('src/utils/format.ts');
+
+  await page.keyboard.press('Control+p');
+  await input.fill('timers');
+  await expect(rows).toHaveCount(2);
+  await expect(page.locator('.search-spinner')).toHaveCount(0);
+  await input.press('ArrowDown');
+  await input.press('ArrowUp');
+  await input.press('Enter');
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(
+    fileSection(page, 'src/timers.ts').locator('.file-header'),
+  ).toBeInViewport();
+  await page.goBack();
+  await expect(page.locator('.viewer-path')).toHaveText('src/utils/format.ts');
+  await page.goBack();
+  await expect(page.locator('.viewer')).toHaveCount(0);
 });

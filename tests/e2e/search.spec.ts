@@ -569,3 +569,18 @@ test('opens a file at an older commit and comments on it', async ({ page }) => {
   );
   await expect(page).toHaveURL(/rev=[0-9a-f]{40}/);
 });
+
+test('finds a file by name from the menu', async ({ page }) => {
+  await openApp(page);
+  await moreMenu(page, 'Find file');
+  const input = page.getByRole('searchbox', { name: 'Find a file by name' });
+  await expect(input).toBeFocused();
+  await input.fill('nothing-like-this');
+  await expect(page.locator('.search-status')).toContainText('No files match');
+  await input.fill('format');
+  await page.locator('.file-result').first().tap();
+  await expect(page.locator('.viewer-path')).toHaveText('src/utils/format.ts');
+  await page.goBack();
+  await expect(page.locator('.viewer')).toHaveCount(0);
+  await expect(page.locator('.search-overlay')).toHaveCount(0);
+});

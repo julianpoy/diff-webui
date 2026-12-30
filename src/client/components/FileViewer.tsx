@@ -959,7 +959,7 @@ export function FileViewer(props: FileViewerProps) {
 interface FilePreviewProps {
   view: ViewParams;
   path: string;
-  line: number;
+  line: number | null;
   query: string;
 }
 
@@ -970,20 +970,22 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
   const { mergePalette } = useDiffActions();
   const [state, setState] = useState<FileLines | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const key = `${viewSignature(view)}|${path}|${line}`;
+  const key = `${viewSignature(view)}|${path}|${line ?? ''}`;
+  const image = isImagePath(path);
   const viewRef = useRef(view);
   viewRef.current = view;
 
   useEffect(() => {
+    if (image) return;
     const controller = new AbortController();
-    const start = Math.max(1, line - previewBefore);
+    const start = Math.max(1, (line ?? 1) - previewBefore);
     const timer = window.setTimeout(() => {
       api
         .lines(
           viewRef.current,
           path,
           start,
-          line + previewAfter,
+          (line ?? 1) + previewAfter,
           controller.signal,
         )
         .then((response) => {
@@ -1006,12 +1008,16 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [key, path, line, mergePalette]);
+  }, [key, path, line, image, mergePalette]);
 
   const shown = state && state.key === key ? state : null;
 
   useLayoutEffect(() => {
     const body = bodyRef.current;
+    if (line === null) {
+      body?.scrollTo({ top: 0 });
+      return;
+    }
     const row = body?.querySelector(`.ln[data-line="${line}"]`);
     if (!body || !(row instanceof HTMLElement)) return;
     body.scrollTop = row.offsetTop - body.clientHeight / 3;
@@ -1019,6 +1025,15 @@ export function FilePreview({ view, path, line, query }: FilePreviewProps) {
 
   const find = useMemo(() => matcher(query), [query]);
 
+  if (image) {
+    return (
+      <div className="preview">
+        <div className="viewer-image checker">
+          <img src={api.blobUrl(view, path, 'new', 'viewer')} alt={path} />
+        </div>
+      </div>
+    );
+  }
   if (!shown) {
     return (
       <div className="preview" aria-hidden="true">

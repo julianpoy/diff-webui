@@ -7,7 +7,7 @@ import {
 } from './scrollAnchor.ts';
 
 const entrySchema = z.object({
-  layer: z.enum(['diff', 'viewer', 'search', 'tree']),
+  layer: z.enum(['diff', 'viewer', 'search', 'finder', 'tree']),
   id: z.string(),
 });
 type Entry = z.infer<typeof entrySchema>;
