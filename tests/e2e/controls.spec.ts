@@ -79,6 +79,33 @@ test('reaches every menu item on a short screen', async ({ page }) => {
   await expect(page.getByRole('dialog', { name: 'Settings' })).toBeVisible();
 });
 
+test('marks every file in a folder as viewed and back', async ({ page }) => {
+  await openApp(page);
+  await openDrawer(page);
+  const drawer = page.locator('.drawer');
+  const viewedRows = drawer.locator('.file-row.viewed');
+  const checks = drawer.getByRole('img', { name: 'All viewed' });
+
+  await fileMenu(page, 'src/modern', 'Mark all as viewed');
+  await expect(viewedRows).toHaveCount(1);
+  await expect(checks).toHaveCount(1);
+  await fileMenu(page, 'src', 'Mark all as viewed');
+  await expect(viewedRows).toHaveCount(8);
+  await expect(checks).toHaveCount(2);
+  await expect(fileSection(page, 'src/server.ts')).toHaveClass(/collapsed/);
+  await expect(fileSection(page, 'README.md')).not.toHaveClass(/collapsed/);
+
+  await drawer
+    .getByRole('button', { name: 'More actions for src', exact: true })
+    .click();
+  await expect(
+    page.getByRole('menuitem', { name: 'Mark all as viewed' }),
+  ).toBeDisabled();
+  await page.getByRole('menuitem', { name: 'Mark all as unviewed' }).click();
+  await expect(viewedRows).toHaveCount(0);
+  await expect(checks).toHaveCount(0);
+});
+
 test('jumps to the next file that is not viewed', async ({ page }) => {
   await openApp(page);
   await fileSection(page, 'app/models.py').locator('.viewed-toggle').click();
@@ -124,7 +151,9 @@ test('copies a file path from the file menu', async ({ page }) => {
 });
 
 async function fileMenu(page: Page, path: string, item: string) {
-  await page.getByRole('button', { name: `More actions for ${path}` }).click();
+  await page
+    .getByRole('button', { name: `More actions for ${path}`, exact: true })
+    .click();
   await page.getByRole('menuitem', { name: item, exact: true }).click();
 }
 

@@ -1,6 +1,10 @@
 import {
+  Check,
   ChevronDown,
   ChevronRight,
+  Ellipsis,
+  Eye,
+  EyeOff,
   FileText,
   Folder,
   FolderTree,
@@ -21,6 +25,7 @@ import { matcher } from '../../shared/search.ts';
 import { updateSettings, useSettings } from '../state/settings.ts';
 import { FileBadges } from './FileBadges.tsx';
 import type { ViewedState } from './FileDiff.tsx';
+import { Menu, useMenu, type MenuEntry } from './Menu.tsx';
 import { StatusIcon } from './StatusIcon.tsx';
 
 export interface RevealRequest {
@@ -35,6 +40,7 @@ interface FileListProps {
   currentPath: string | null;
   reveal: RevealRequest | null;
   onSelect: (path: string) => void;
+  onMark: (files: DiffFile[], viewed: boolean) => void;
   repoPaths: string[] | null;
   onNeedPaths: () => void;
   onOpenPath: (path: string) => void;
@@ -212,6 +218,71 @@ function FileRow({
   );
 }
 
+function filesIn(folder: TreeFolder): DiffFile[] {
+  return folder.children.flatMap((child) =>
+    child.type === 'file' ? [child.file] : filesIn(child),
+  );
+}
+
+function FolderActions({
+  folder,
+  props,
+}: {
+  folder: TreeFolder;
+  props: FileListProps;
+}) {
+  const menu = useMenu();
+  const files = filesIn(folder);
+  const viewed = files.filter(
+    (file) => props.viewed.get(file.path) === 'viewed',
+  ).length;
+  const all = viewed === files.length;
+  const items: MenuEntry[] = [
+    {
+      key: 'mark-folder',
+      label: 'Mark all as viewed',
+      icon: <Eye size={16} />,
+      disabled: all,
+      onSelect: () => props.onMark(files, true),
+    },
+    {
+      key: 'unmark-folder',
+      label: 'Mark all as unviewed',
+      icon: <EyeOff size={16} />,
+      disabled: viewed === 0,
+      onSelect: () => props.onMark(files, false),
+    },
+  ];
+  return (
+    <>
+      <button
+        type="button"
+        className="icon-button small folder-menu-button"
+        aria-label={`More actions for ${folder.path}`}
+        aria-haspopup="menu"
+        aria-expanded={menu.open}
+        onClick={(event) => menu.toggle(event.currentTarget)}
+      >
+        <Ellipsis size={16} />
+      </button>
+      <span
+        className="file-row-viewed"
+        role={all ? 'img' : undefined}
+        aria-label={all ? 'All viewed' : undefined}
+      >
+        {all ? <Check size={14} /> : null}
+      </span>
+      <Menu
+        anchor={menu.anchor}
+        open={menu.open}
+        items={items}
+        onClose={menu.close}
+        label="Folder actions"
+      />
+    </>
+  );
+}
+
 function TreeView({
   nodes,
   depth,
@@ -243,21 +314,24 @@ function TreeView({
         const isClosed = closed.has(node.path);
         return (
           <li key={node.path}>
-            <button
-              type="button"
-              className="folder-row"
-              style={{ paddingLeft: `${8 + depth * 14}px` }}
-              aria-expanded={!isClosed}
-              onClick={() => onToggle(node.path)}
-            >
-              {isClosed ? (
-                <ChevronRight size={14} />
-              ) : (
-                <ChevronDown size={14} />
-              )}
-              <Folder size={14} className="folder-icon" />
-              <span className="folder-name">{node.name}</span>
-            </button>
+            <div className="folder-line">
+              <button
+                type="button"
+                className="folder-row"
+                style={{ paddingLeft: `${8 + depth * 14}px` }}
+                aria-expanded={!isClosed}
+                onClick={() => onToggle(node.path)}
+              >
+                {isClosed ? (
+                  <ChevronRight size={14} />
+                ) : (
+                  <ChevronDown size={14} />
+                )}
+                <Folder size={14} className="folder-icon" />
+                <span className="folder-name">{node.name}</span>
+              </button>
+              <FolderActions folder={node} props={props} />
+            </div>
             {isClosed ? null : (
               <TreeView
                 nodes={node.children}

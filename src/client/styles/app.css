@@ -1130,6 +1130,34 @@ pre {
   font-size: 13px;
 }
 
+.folder-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 12px;
+}
+
+.folder-line .folder-row {
+  flex: 1;
+  min-width: 0;
+  padding-right: 0;
+}
+
+@media (hover: hover) {
+  .folder-line:hover {
+    background: var(--bg-hover);
+  }
+
+  .folder-line .folder-row:hover {
+    background: transparent;
+  }
+
+  .folder-line:not(:hover, :focus-within)
+    .folder-menu-button:not([aria-expanded='true']) {
+    opacity: 0;
+  }
+}
+
 .folder-icon {
   flex: none;
   color: var(--fg-subtle);

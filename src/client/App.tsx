@@ -1045,6 +1045,37 @@ export function App() {
     [viewedStates, viewedScope, keepHeaderInPlace, saveViewedVersions],
   );
 
+  const markFiles = (targets: DiffFile[], viewed: boolean) => {
+    const paths = new Set(targets.map((file) => file.path));
+    const unviewed = targets.filter(
+      (file) => viewedStates.get(file.path) !== 'viewed',
+    );
+    const anchor = captureAnchor();
+    flushSync(() => {
+      setViewed(
+        viewedScope,
+        viewed
+          ? unviewed.map((file) => [file.path, { hash: file.hash, blob: null }])
+          : targets.map((file) => [file.path, null]),
+      );
+      if (viewed) {
+        setComposer((current) =>
+          current?.origin === 'diff' && paths.has(current.path)
+            ? null
+            : current,
+        );
+        setFindOpened((current) =>
+          current && paths.has(current) ? null : current,
+        );
+      }
+      setCollapsedOverrides(
+        (current) => new Map([...current].filter(([path]) => !paths.has(path))),
+      );
+    });
+    restoreAnchor(anchor);
+    if (viewed) saveViewedVersions(unviewed);
+  };
+
   const viewedRef = useRef(viewedHashes);
   viewedRef.current = viewedHashes;
 
@@ -2155,32 +2186,14 @@ export function App() {
       label: 'Mark all as viewed',
       icon: <Eye size={16} />,
       disabled: files.length === 0 || viewedCount === files.length,
-      onSelect: () => {
-        const unviewed = files.filter(
-          (file) => viewedStates.get(file.path) !== 'viewed',
-        );
-        setViewed(
-          viewedScope,
-          unviewed.map((file) => [file.path, { hash: file.hash, blob: null }]),
-        );
-        saveViewedVersions(unviewed);
-        setComposer(null);
-        setFindOpened(null);
-        setCollapsedOverrides(new Map());
-      },
+      onSelect: () => markFiles(files, true),
     },
     {
       key: 'unmark-all',
       label: 'Mark all as unviewed',
       icon: <EyeOff size={16} />,
       disabled: viewedCount === 0,
-      onSelect: () => {
-        setViewed(
-          viewedScope,
-          files.map((file) => [file.path, null]),
-        );
-        setCollapsedOverrides(new Map());
-      },
+      onSelect: () => markFiles(files, false),
     },
   ];
   if (allowStaging) {
@@ -2540,6 +2553,7 @@ export function App() {
                   }
                   reveal={reveal}
                   onSelect={selectFromList}
+                  onMark={markFiles}
                   repoPaths={
                     repoPaths?.key === pathsKey ? repoPaths.paths : null
                   }
