@@ -8,15 +8,19 @@ import {
   FileMinus,
   FilePlus,
   FileText,
+  FoldVertical,
   MessageSquarePlus,
   Minus,
   Plus,
+  UnfoldVertical,
 } from 'lucide-react';
 import { memo, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type { DiffFile } from '../../shared/schema.ts';
 import { api } from '../api.ts';
 import { copyText } from '../clipboard.ts';
 import { atFileLevel, useDiffActions } from '../diffContext.ts';
+import { captureAnchor, restoreAnchor } from '../scrollAnchor.ts';
 import type { ReviewComment } from '../state/review.ts';
 import { useShowBothNumbers, useSplitView } from '../state/settings.ts';
 import { HunkList } from './HunkList.tsx';
@@ -260,13 +264,20 @@ function ChangedBanner({
   );
 }
 
+type FileBodyProps = Omit<FileDiffProps, 'collapsed' | 'deferBody'> & {
+  whole: boolean;
+  onWhole: (whole: boolean) => void;
+};
+
 function FileBody({
   file,
   viewedState,
   canShowNew,
   loadingNew,
   comments,
-}: Omit<FileDiffProps, 'collapsed' | 'deferBody'>) {
+  whole,
+  onWhole,
+}: FileBodyProps) {
   const actions = useDiffActions();
   const showBoth = useShowBothNumbers();
   const split = useSplitView();
@@ -318,6 +329,8 @@ function FileBody({
             comments={comments}
             showBoth={showBoth}
             split={split}
+            whole={whole}
+            onWhole={onWhole}
           />
         ) : null}
       </>
@@ -342,6 +355,8 @@ function FileBody({
         comments={comments}
         showBoth={showBoth}
         split={split}
+        whole={whole}
+        onWhole={onWhole}
       />
     );
   }
@@ -393,6 +408,7 @@ export const FileDiff = memo(function FileDiff({
 }: FileDiffProps) {
   const actions = useDiffActions();
   const menu = useMenu();
+  const [whole, setWhole] = useState(false);
   const commentCount = comments.length;
 
   const items: MenuEntry[] = [];
@@ -415,6 +431,31 @@ export const FileDiff = memo(function FileDiff({
       label: 'View previous version',
       icon: <FileClock size={16} />,
       onSelect: () => actions.viewPrevious(file),
+    });
+  }
+  if (
+    file.hunks.length > 0 &&
+    ['modified', 'renamed', 'copied'].includes(file.status)
+  ) {
+    items.push({
+      key: 'whole-file',
+      label: whole && !collapsed ? 'Show only changes' : 'Show whole file',
+      icon:
+        whole && !collapsed ? (
+          <FoldVertical size={16} />
+        ) : (
+          <UnfoldVertical size={16} />
+        ),
+      onSelect: () => {
+        if (collapsed) {
+          actions.toggleCollapsed(file);
+          setWhole(true);
+          return;
+        }
+        const anchor = captureAnchor();
+        flushSync(() => setWhole(!whole));
+        restoreAnchor(anchor);
+      },
     });
   }
   items.push(
@@ -547,6 +588,8 @@ export const FileDiff = memo(function FileDiff({
           canShowNew={canShowNew}
           loadingNew={loadingNew}
           comments={comments}
+          whole={whole}
+          onWhole={setWhole}
         />
       )}
     </section>

@@ -164,6 +164,31 @@ test('opens the current and the previous version from the file menu', async ({
   ).toHaveCount(0);
 });
 
+test('shows the whole file and goes back to the changes', async ({ page }) => {
+  await openApp(page);
+  const section = fileSection(page, 'app/models.py');
+  const line = section.locator('.ln[data-side="new"][data-line="225"]');
+  await line.evaluate((element) =>
+    window.scrollBy({ top: element.getBoundingClientRect().top - 120 }),
+  );
+  const top = () =>
+    line.evaluate((element) => Math.round(element.getBoundingClientRect().top));
+  const before = await top();
+  await fileMenu(page, 'app/models.py', 'Show whole file');
+  await expect(section.locator('.hunk-row')).toHaveCount(0);
+  await expect(section.locator('.ln:not(.ln-del)')).toHaveCount(324);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+  const numbers = await section
+    .locator('.ln[data-side="new"]')
+    .evaluateAll((rows) => rows.map((row) => Number(row.dataset['line'])));
+  expect(numbers).toEqual(numbers.map((_, index) => index + 1));
+
+  await fileMenu(page, 'app/models.py', 'Show only changes');
+  await expect(section.locator('.hunk-row')).toHaveCount(3);
+  await expect(section.locator('.ln-expanded')).toHaveCount(0);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(1);
+});
+
 test('opens the staged version without comments', async ({ page }) => {
   await openApp(page, '?layers=unstaged');
   await fileMenu(page, 'src/server.ts', 'View previous version');
